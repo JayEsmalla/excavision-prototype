@@ -18,7 +18,7 @@ const icons = {
 };
 const icon = name => '<i data-icon="'+name+'" aria-hidden="true"><svg viewBox="0 0 24 24">'+(icons[name]||'')+'</svg></i>';
 document.querySelectorAll('i[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
-const state={month:1,capacity:5,filter:"all",query:"",selected:1,tab:"overview",expanded:false,sites:[]};
+const state={month:1,capacity:5,filter:"all",query:"",mapMode:"situation",selected:1,tab:"overview",expanded:false,sites:[]};
 const selected = () => state.sites.find(s=>s.id===state.selected);
 const visible = () => state.sites.filter(s=>(state.filter==="all"||s.action===state.filter)&&(!state.query||[s.name,s.town,s.code].some(v=>v.toLowerCase().includes(state.query))));
 const announce = message => {$("announce").textContent=message;};
@@ -27,7 +27,7 @@ function refresh() {
   if(state.selected!==null&&!visible().some(s=>s.id===state.selected))state.selected=visible()[0]?.id??null;
   const counts=Object.fromEntries(Object.keys(ACTIONS).map(k=>[k,state.sites.filter(s=>s.action===k).length]));
   const labels={inspect:"Inspect",wait:"Wait / Reassess",defer:"Deprioritize"};
-  const subtitles={inspect:"Within inspection capacity",wait:"Monitor for further evidence",defer:"Lower inspection benefit"};
+  const subtitles={inspect:"Within inspection capacity",wait:"Pending reassessment",defer:state.sites.some(s=>s.reason==="blocked")?"Includes capacity-blocked closure":"Lower inspection benefit"};
   $("site-total").textContent=state.sites.length;
   $("totals").innerHTML=Object.entries(counts).map(([k,n])=>'<button class="stat-card '+k+'" data-filter="'+k+'" aria-pressed="'+(state.filter===k)+'"><span class="stat-icon">'+icon(k)+'</span><span><span class="stat-label">'+labels[k]+'</span><strong>'+n+'</strong><small>'+subtitles[k]+'</small></span></button>').join('');
   document.querySelector('.stat-card.all').setAttribute('aria-pressed',String(state.filter==='all'));
@@ -58,16 +58,24 @@ function actionBox(s){
 }
 function overview(s){
   const isPair=s.id===1&&state.month===1;
-  return '<div class="metrics"><div><div class="metric-title">'+icon('probability')+'Illustrative model score</div><div class="metric-value">'+s.prob+'<span>%</span></div><div class="prob-line"><b style="width:'+s.prob+'%"></b></div></div><div><div class="metric-title">'+icon('area')+'Est. footprint</div><div class="metric-value">'+s.area.toFixed(1)+' <span>ha</span></div></div></div><div class="quality-line">Observation quality<span class="quality '+s.quality.toLowerCase()+'">'+icon('signal')+s.quality+'</span></div><div class="photo-title"><h3>Imagery comparison</h3><small>Illustrative</small></div>'+
+  const evidence=evidencePanel(s);
+  return '<div class="metrics"><div><div class="metric-title">'+icon('probability')+(s.stale?'Carried-forward score':'Illustrative model score')+'</div><div class="metric-value">'+s.prob+'<span>%</span></div><div class="prob-line"><b style="width:'+s.prob+'%"></b></div></div><div><div class="metric-title">'+icon('area')+'Est. footprint</div><div class="metric-value">'+s.area.toFixed(1)+' <span>ha</span></div></div></div>'+evidence+'<div class="photo-title"><h3>Imagery comparison</h3><small>Illustrative</small></div>'+
   (isPair?'<div class="compare" style="--split:50%"><img src="assets/previous.jpg" alt="Illustrative previous riverbend"><img class="compare-current" src="assets/current.jpg" alt="Illustrative current riverbend with exposed soil"><span class="compare-date previous">MAR 2024</span><span class="compare-date current">APR 2024</span><div class="compare-handle" aria-hidden="true"><span>‹ ›</span></div><input type="range" min="0" max="100" value="50" aria-label="Before and after imagery comparison"></div><p class="caption">Generated imagery comparison · not observed satellite evidence.</p>':'<p class="caption empty-evidence">A paired imagery example is available for Pandapan in the April 2024 cycle.</p>')+'<div class="decision-note"><strong>'+icon('info')+'Why '+ACTIONS[s.action].toLowerCase()+'?</strong><p>'+decisionReason(s)+'</p></div>';
 }
+function evidencePanel(s){
+  return '<section class="evidence-panel"><div class="evidence-title"><strong>Observation quality</strong><span class="quality '+s.quality.toLowerCase()+'">'+(s.stale?'Stale':s.quality)+' · q '+s.q.toFixed(2)+'</span></div><div class="sensor-grid">'+[['S2 optical',s.opt],['S1 radar',s.rad]].map(([label,v])=>'<div><span>'+label+'</span><b>'+Math.round(v*100)+'%</b><div class="sensor-track"><span style="width:'+v*100+'%"></span></div></div>').join('')+'</div><div class="evidence-context"><span>Illustrative situation</span><strong>'+s.context+'</strong>'+(s.stale?'<p>Prior March score carried forward; observation age: one cycle.</p>':'')+'<p>Illustrative prior waits: '+s.waited+'/3 · '+(s.waitEligible?'Reassessment eligible':'Waiting limit reached')+'</p></div></section>';
+}
 function decisionReason(s){
+  if(s.reason==='blocked')return 'Waiting limit reached and no inspection slot allocated. This simulated event closes capacity-blocked, without inspection.';
+  if(s.reason==='capacityDefer')return 'No inspection slot allocated; deprioritization is the lowest-cost feasible alternative.';
+  if(s.stale&&s.action==='wait')return 'No new usable observations; the previous score is carried forward. Reassess when comparable evidence becomes available.';
   if(s.reason==='allocated')return 'Inspection has the lowest illustrative decision cost, and rank #'+s.rank+' is within the '+state.capacity+' available slots.';
   if(s.reason==='capacity')return 'Inspection has the lowest illustrative cost, but rank #'+s.rank+' exceeds the '+state.capacity+' available slots.';
   if(s.reason==='evidence')return 'Reassessment has the lowest illustrative decision cost; additional evidence is needed.';
   return 'Deprioritization has the lowest illustrative decision cost.';
 }
 function explanation(s){
+  if(s.stale)return '<h3>Stale evidence</h3><p class="tab-intro">No new usable observations are available in this simulated cycle. The prior score is carried forward; no current-cycle feature attribution is generated.</p>'+evidencePanel(s);
   const names=['Vegetation loss','Increased exposed soil','Radar surface changes','Persistent land changes','Terrain slope','Water variation'];
   const vals=s.prob>=70?[.18,.14,.08,.11,-.04,-.06]:s.prob>=45?[.08,.07,-.06,.03,-.04,-.05]:[-.12,.04,-.06,-.10,-.03,.02];
   const factor=s.prob/92;
@@ -76,10 +84,10 @@ function explanation(s){
   return '<h3>TreeSHAP contributions</h3><p class="tab-intro">Illustrative contributions to the underlying Random Forest score, before calibration.</p><div class="chart-key"><span><b style="background:#5182ad"></b>Decreases score</span><span><b style="background:#c45b4b"></b>Increases score</span></div>'+lines+'<p class="explanation">'+description+'</p><p class="caption">Simulated calibrated probability: <b>'+s.prob+'%</b>. The bars show changes in raw score units, independently of probability calibration.</p>';
 }
 function trace(s){
-  const reasons={allocated:'Inspect this location because inspecting now has a lower estimated decision cost than the available alternatives, and the site ranks within the available inspection capacity.',capacity:'Inspecting now has the lowest cost, but rank '+s.rank+' falls outside the '+state.capacity+' available slots. Waiting has the lowest cost among the remaining actions. Reconsider this site next cycle.',evidence:'Wait for better evidence. Limited usable satellite coverage makes reassessment the lowest-cost action, even when an inspection slot is available.',lowCost:'Deprioritize this location. The simulated probability is low, and deprioritization has a lower expected cost than either inspection or reassessment.'};
-  const why={allocated:'Allocated inspection slot',capacity:'Deferred by capacity',evidence:'Waiting for better evidence',lowCost:'Low expected inspection benefit'};
-  const rows=[['Quarrying probability',s.prob+'%'],['Observation quality',s.quality],['Cost of inspecting',s.cost.inspect.toFixed(2)],['Cost of waiting',s.cost.wait.toFixed(2)],['Cost of deprioritizing',s.cost.defer.toFixed(2)],['Available inspection capacity',state.capacity+' slots'],['Inspection priority rank','#'+s.rank+' of '+state.sites.length]];
-  return '<h3>Inspection decision</h3><p class="tab-intro">Predefined, quality-aware costs in normalized units. Lower values are preferred.</p><div class="cost-chart">'+Object.entries(s.cost).map(([k,v])=>'<div class="cost-row"><div><span>'+ACTIONS[k]+'</span><b>'+v.toFixed(2)+'</b></div><div class="cost-track"><span class="'+k+'" style="width:'+v*100+'%"></span></div></div>').join('')+'</div><dl class="trace-list">'+rows.filter(([k])=>!k.startsWith('Cost of ')).map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>'+actionBox(s)+'<div class="trace-reason">'+why[s.reason]+'</div><p class="explanation">'+reasons[s.reason]+'</p>';
+  const reasons={blocked:'Waiting is disabled at the three-cycle limit. The candidate has positive inspection advantage but no allocated slot; it closes without inspection in this illustrative scenario.',capacityDefer:'No inspection slot allocated; deprioritization is the lowest-cost feasible alternative.',allocated:'Inspect this location because inspecting now has a lower estimated decision cost than the available alternatives, and the site ranks within the available inspection capacity.',capacity:'Inspecting now has the lowest cost, but rank '+s.rank+' falls outside the '+state.capacity+' available slots. Waiting has the lowest cost among the remaining actions. Reconsider this site next cycle.',evidence:'Wait for better evidence. Limited usable satellite coverage makes reassessment the lowest-cost action, even when an inspection slot is available.',lowCost:'Deprioritize this location. The simulated probability is low, and deprioritization has a lower expected cost than either inspection or reassessment.'};
+  const why={blocked:'Capacity-blocked closure',capacityDefer:'Unallocated inspection candidate',allocated:'Allocated inspection slot',capacity:'Deferred by capacity',evidence:'Waiting for better evidence',lowCost:'Low expected inspection benefit'};
+  const rows=[['Quarrying probability',s.prob+'%'],['Observation quality',s.quality+' (q '+s.q.toFixed(2)+')'],['Usable optical / radar',Math.round(s.opt*100)+'% / '+Math.round(s.rad*100)+'%'],['Evidence age',s.stale?'1 cycle (carried forward)':'Current cycle'],['Prior waits',s.waited+' / 3'],['Waiting eligibility',s.waitEligible?'Eligible':'Disabled at limit'],['Cost of inspecting',s.cost.inspect.toFixed(2)],['Cost of waiting',s.waitEligible?s.cost.wait.toFixed(2):'Not eligible'],['Cost of deprioritizing',s.cost.defer.toFixed(2)],['Available inspection capacity',state.capacity+' slots'],['Inspection priority rank','#'+s.rank+' of '+state.sites.length]];
+  return '<h3>Inspection decision</h3><p class="tab-intro">Predefined, quality-aware costs in normalized units. Lower values are preferred.</p><div class="cost-chart">'+Object.entries(s.cost).map(([k,v])=>k==='wait'&&!s.waitEligible?'<div class="cost-row"><div><span>Wait / Reassess</span><b>Not eligible</b></div></div>':'<div class="cost-row"><div><span>'+ACTIONS[k]+'</span><b>'+v.toFixed(2)+'</b></div><div class="cost-track"><span class="'+k+'" style="width:'+v*100+'%"></span></div></div>').join('')+'</div><dl class="trace-list">'+rows.filter(([k])=>!k.startsWith('Cost of ')).map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>'+actionBox(s)+'<div class="trace-reason">'+why[s.reason]+'</div><p class="explanation">'+decisionReason(s)+'</p>';
 }
 function renderDetails(){
   const s=selected();if(!s)return;
@@ -101,7 +109,7 @@ $('close-site').onclick=()=>{state.selected=null;refresh();$('map').focus();};
 document.querySelector('.tabs').onclick=e=>{if(e.target.dataset.tab)setTab(e.target.dataset.tab);};
 document.querySelector('.tabs').onkeydown=e=>{if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;e.preventDefault();const tabs=['overview','ai','trace'];const index=tabs.indexOf(state.tab);const next=e.key==='Home'?0:e.key==='End'?2:(index+(e.key==='ArrowRight'?1:2))%3;setTab(tabs[next]);$('tab-'+state.tab).focus();};
 $('guide').onclick=()=>$('help').showModal();$('close-guide').onclick=()=>$('help').close();$('help').onclick=e=>{if(e.target===$('help')){const r=$('help').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('help').close();}};
-$('start-demo').onclick=()=>{Object.assign(state,{month:1,capacity:5,selected:1,filter:'all',query:'',tab:'overview',expanded:false});$('period').value='1';$('filter').value='all';$('site-search').value='';$('help').close();$('list').scrollTop=0;resetMap();refresh();syncExpand();};
+$('start-demo').onclick=()=>{Object.assign(state,{month:1,capacity:5,selected:1,filter:'all',query:'',mapMode:'situation',tab:'overview',expanded:false});$('period').value='1';$('filter').value='all';$('site-search').value='';$('map-mode').value='situation';$('help').close();$('list').scrollTop=0;resetMap();refresh();syncExpand();};
 // This packaged mosaic starts at XYZ tile (3473, 1957), zoom 12, and spans eleven tiles.
 const project=(lon,lat)=>({x:((lon+180)/360*4096-3473)/11,y:((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*4096-1957)/11});
 const candidatePoints=SITE_ROWS.map(row=>project(row[3],row[2]));
@@ -112,9 +120,19 @@ const map=$('map');
 const cities=[['DAVAO DEL NORTE',125.62,7.712,'province-label'],['Santo Tomas',125.612,7.516],['Kapalong',125.697,7.604],['Tagum City',125.817,7.439],['Asuncion',125.766,7.538],['New Corella',125.823,7.594],['Carmen',125.701,7.362],['Panabo City',125.682,7.302],['Talaingod',125.457,7.602],['San Isidro',125.725,7.756],['Davao Gulf',125.866,7.286,'water-label']];
 function posStyle(lon,lat){const p=project(lon,lat);return 'left:'+p.x*100+'%;top:'+p.y*100+'%';}
 $('place-labels').innerHTML=cities.map(([name,lon,lat,cls])=>'<span class="'+(cls||'city-label')+'" style="'+posStyle(lon,lat)+'">'+name+'</span>').join('');
+const ACTION_MAP={inspect:{label:"Inspect",color:"#bd433d",symbol:"I"},wait:{label:"Wait / Reassess",color:"#ae791c",symbol:"W"},defer:{label:"Deprioritize",color:"#408365",symbol:"D"}};
+const QUALITY_MAP={high:{label:"High quality (q ≥ 0.60)",color:"#388260",symbol:"H"},low:{label:"Low quality (q < 0.60)",color:"#347bb1",symbol:"L"},stale:{label:"Stale · no new evidence",color:"#8357a5",symbol:"S"}};
+function mapKey(s){return state.mapMode==="situation"?situationOf(s):state.mapMode==="quality"?(s.stale?"stale":s.quality.toLowerCase()):s.action;}
+function mapPalette(){return state.mapMode==="situation"?SITUATIONS:state.mapMode==="quality"?QUALITY_MAP:ACTION_MAP;}
+function mapStyle(s){const k=mapKey(s),item=mapPalette()[k];return '--tone:'+item.color;}
+function updateMapLegend(sites){
+  const palette=mapPalette(),title={situation:"DECISION SITUATIONS",quality:"OBSERVATION QUALITY",action:"RECOMMENDATION"}[state.mapMode];
+  $('map-legend').innerHTML='<h3>'+title+'</h3>'+Object.entries(palette).map(([k,v])=>'<div><b class="swatch" style="--tone:'+v.color+'">'+v.symbol+'</b><span>'+v.label+'</span><strong>'+sites.filter(s=>mapKey(s)===k).length+'</strong></div>').join('');
+}
 function renderSites(){
   const sites=visible();
-  $('markers').innerHTML=sites.map(s=>'<button class="marker '+s.action+(s.id===state.selected?' active':'')+'" data-site="'+s.id+'" style="'+posStyle(s.lon,s.lat)+'" aria-label="'+s.code+' '+s.name+', '+ACTIONS[s.action]+'" title="'+s.name+' · '+ACTIONS[s.action]+'">'+s.rank+(s.id===state.selected?'<span class="map-tag">'+s.name+' <small>'+s.code+'</small></span>':'')+'</button>').join('');
+  updateMapLegend(sites);
+  $('markers').innerHTML=sites.map(s=>{const k=mapKey(s),item=mapPalette()[k];return '<button class="marker situ-marker '+k+(s.id===state.selected?' active':'')+'" data-site="'+s.id+'" style="'+posStyle(s.lon,s.lat)+';'+mapStyle(s)+'" aria-label="'+s.code+' '+s.name+', '+item.label+', '+ACTIONS[s.action]+'" title="'+s.name+' · '+item.label+' · rank '+s.rank+'">'+(state.mapMode==='action'?s.rank:item.symbol)+(s.id===state.selected?'<span class="map-tag">'+s.name+' <small>'+s.code+'</small></span>':'')+'</button>';}).join('');
   renderShapes(sites);
 }
 function renderShapes(sites){
@@ -123,7 +141,7 @@ function renderShapes(sites){
   $('polygons').innerHTML=sites.map(s=>{
     const p=project(s.lon,s.lat),r=Math.max(.72*Math.sqrt(s.area),(s.id===state.selected?12500:9000)/Math.max(camera.size,400)),a=s.id*1.7;
     const outline=pts.map(([x,y])=>{const dx=(x*1.15*Math.cos(a)-y*.68*Math.sin(a)),dy=(x*1.15*Math.sin(a)+y*.68*Math.cos(a));return (p.x*1000+r*dx)+','+(p.y*1000+r*dy);}).join(' ');
-    return '<polygon class="shape '+s.action+(s.id===state.selected?' active':'')+'" data-site="'+s.id+'" points="'+outline+'"><title>'+s.code+' · '+s.name+'</title></polygon>';
+    return '<polygon class="shape '+mapKey(s)+(s.id===state.selected?' active':'')+'" style="'+mapStyle(s)+'" data-site="'+s.id+'" points="'+outline+'"><title>'+s.code+' · '+s.name+'</title></polygon>';
   }).join('');
 }
 function layoutMap(){
@@ -150,6 +168,7 @@ function zoom(factor,x=map.clientWidth/2,y=map.clientHeight/2){
   const size=camera.size*scale/camera.zoom;camera.cx=u-(x-map.clientWidth/2)/size;camera.cy=v-(y-map.clientHeight/2)/size;camera.zoom=scale;layoutMap();
 }
 $('zoomin').onclick=()=>zoom(1.4);$('zoomout').onclick=()=>zoom(1/1.4);$('home').onclick=resetMap;
+$('map-mode').onchange=e=>{state.mapMode=e.target.value;renderSites();announce('Map visualization: '+e.target.selectedOptions[0].textContent);};
 $('layers').onclick=()=>{const open=$('layer-menu').hidden;$('layer-menu').hidden=!open;$('layers').setAttribute('aria-expanded',String(open));};
 $('places').onchange=e=>{$('place-labels').style.display=e.target.checked?'':'none';};$('shapes').onchange=e=>{$('polygons').style.display=e.target.checked?'':'none';};
 function toggleExpanded(){state.expanded=!state.expanded;refresh();syncExpand();}

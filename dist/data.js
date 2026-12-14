@@ -24,6 +24,31 @@ const SITE_ROWS = [
 ];
 const ACTIONS = {inspect:"Inspect",wait:"Wait / Reassess",defer:"Deprioritize"};
 const MONTHS = ["March 2024","April 2024"];
+// Hypothetical evidence patterns only; these are not reference labels or observed conditions.
+const DEMO_CONTEXT = [
+  "Riverbank expansion","Exposed surface expansion","Persistent clearing","Expanding bare soil",
+  "Persistent surface change","River-corridor change","Persistent clearing",
+  "Optical cloud / radar gap","Limited optical coverage","Comparable radar only",
+  "Intermittent optical evidence","Ambiguous water / soil signal","Cloud-limited optical evidence",
+  "Unresolved surface change","Possible exposed river sediment","Possible agricultural clearing",
+  "Possible construction clearing","Possible exposed sediment","Possible agricultural clearing","Possible construction clearing"
+];
+const SITUATIONS = {
+  inspect:{label:"Inspect · slot allocated",color:"#b83b36",symbol:"I"},
+  capacity:{label:"Wait · capacity limited",color:"#c68a1e",symbol:"C"},
+  evidence:{label:"Wait · uncertain evidence",color:"#347bb1",symbol:"?"},
+  stale:{label:"Wait · stale evidence",color:"#8357a5",symbol:"S"},
+  confounder:{label:"Deprioritize · lower benefit",color:"#388260",symbol:"D"},
+  blocked:{label:"Capacity-blocked closure",color:"#657580",symbol:"×"}
+};
+function situationOf(s){
+  if(s.action==="inspect")return "inspect";
+  if(s.reason==="blocked")return "blocked";
+  if(s.action==="defer")return "confounder";
+  if(s.stale)return "stale";
+  if(s.reason==="capacity")return "capacity";
+  return "evidence";
+}
 const round2 = n => Math.round(n * 100) / 100;
 function allocate(month,capacity) {
   const sites=SITE_ROWS.map(([name,town,lat,lon,area,prob,opt,rad,inspect,wait,defer],i)=>{
@@ -31,12 +56,22 @@ function allocate(month,capacity) {
       prob-=3+i%4; area=round2(Math.max(.3,area-.2)); opt=round2(Math.max(0,opt-.04));
       inspect=round2(inspect+.02); wait=round2(wait-(i%3)*.03); defer=round2(prob/100);
     }
-    return {id:i+1,code:"Q-"+String(i+1).padStart(3,"0"),name,town,lat,lon,area,prob,opt,rad,
-      quality:(opt+rad)/2>=.60?"High":"Low",cost:{inspect,wait,defer},advantage:round2(Math.min(wait,defer)-inspect)};
+    // April contains a carried-forward probability and a candidate at the waiting limit.
+    // The prior wait counts are seeded scenario inputs, not a completed historical simulation.
+    const stale=month===1&&i===7;
+    if(stale){prob=SITE_ROWS[i][5]-3-i%4;area=round2(Math.max(.3,SITE_ROWS[i][4]-.2));opt=0;rad=0;defer=round2(prob/100);}
+    const waited=month===1&&i===13?3:month===1&&i>=5&&i<=13?1:0;
+    const waitEligible=waited<3;
+    const q=round2((opt+rad)/2);
+    return {id:i+1,code:"Q-"+String(i+1).padStart(3,"0"),name,town,lat,lon,area,prob,opt,rad,q,stale,waited,waitEligible,
+      context:stale?"No new usable optical or radar evidence":DEMO_CONTEXT[i],
+      quality:(opt+rad)/2>=.60?"High":"Low",cost:{inspect,wait,defer},
+      advantage:round2((waitEligible?Math.min(wait,defer):defer)-inspect)};
   }).sort((a,b)=>b.advantage-a.advantage||a.id-b.id);
   return sites.map((s,i)=>{
     const inspect=s.advantage>0&&i<capacity;
-    const action=inspect?"inspect":s.cost.wait<=s.cost.defer?"wait":"defer";
-    return {...s,rank:i+1,action,reason:inspect?"allocated":s.advantage>0?"capacity":action==="wait"?"evidence":"lowCost"};
+    const action=inspect?"inspect":s.waitEligible&&s.cost.wait<=s.cost.defer?"wait":"defer";
+    const reason=inspect?"allocated":!s.waitEligible&&s.advantage>0?"blocked":s.advantage>0&&action==="wait"?"capacity":s.advantage>0?"capacityDefer":action==="wait"?"evidence":"lowCost";
+    return {...s,rank:i+1,action,reason};
   });
 }
