@@ -106,7 +106,7 @@
     $('site-search').value='';
     $('filter').value='all';
     $('map-mode').value='action';
-    Object.assign(state,{month:1,query:'',filter:'all',panel:'queue',panelCollapsed:false,
+    Object.assign(state,{google:false,month:1,query:'',filter:'all',panel:'queue',panelCollapsed:false,
       expanded:false,focused:null,selected:slots===7?14:6,mapMode:'action',tab:'overview'});
     updatePolicy('demo');
     syncExpand();

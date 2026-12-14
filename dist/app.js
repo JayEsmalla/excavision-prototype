@@ -23,7 +23,7 @@ const icon = name => '<i data-icon="'+name+'" aria-hidden="true"><svg viewBox="0
 document.querySelectorAll('i[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
 const narrowScreen=window.matchMedia("(max-width: 760px)");
 const compactMap=window.matchMedia("(max-width: 1090px)");
-const state={month:1,capacity:5,scenario:'balanced',finalCycle:false,filter:"all",query:"",mapMode:"action",selected:1,tab:"overview",expanded:false,panel:"queue",panelCollapsed:false,legendCollapsed:compactMap.matches,focused:null,sites:[]};
+const state={google:false,month:1,capacity:5,scenario:'balanced',finalCycle:false,filter:"all",query:"",mapMode:"action",selected:1,tab:"overview",expanded:false,panel:"queue",panelCollapsed:false,legendCollapsed:compactMap.matches,focused:null,sites:[]};
 const selected = () => state.sites.find(s=>s.id===state.selected);
 const visible = () => state.sites.filter(s=>(state.filter==="all"||s.action===state.filter)&&(!state.query||[s.name,s.town,s.code].some(v=>v.toLowerCase().includes(state.query))));
 const announce = message => {$("announce").textContent=message;};
@@ -59,7 +59,7 @@ function refresh() {
   $("workspace").classList.toggle('no-detail',!selected());
   $("workspace").classList.toggle('expanded',state.expanded);
   if(!selected())state.panel="queue";
-  syncPanel();renderDetails();renderSites();layoutMap();
+  syncPanel();renderDetails();renderSites();layoutMap();syncGoogle();
 }
 function syncPanel(){
   const analysis=state.panel==="analysis"&&!!selected();
@@ -88,8 +88,8 @@ function switchPanel(panel){
 function choose(id,fromMap=false){
   state.selected=id;state.panel='analysis';state.panelCollapsed=false;state.tab='overview';
   refresh();const s=selected();if(!s)return;
-  focusSite(s.id,!fromMap&&!state.expanded);syncExpand();$('tab-body').scrollTop=0;
-  if(narrowScreen.matches&&!state.expanded&&!fromMap)$(s.id===1&&state.month===1?'map':'context-panel').scrollIntoView({block:'start',behavior:'instant'});
+  focusSite(s.id,!fromMap&&!state.expanded&&!state.google);syncExpand();$('tab-body').scrollTop=0;
+  if(narrowScreen.matches&&!state.expanded&&!fromMap)$(state.google?'google-toggle':s.id===1&&state.month===1?'map':'context-panel').scrollIntoView({block:'start',behavior:'instant'});
   announce(s.name+', rank '+s.rank+', '+ACTIONS[s.action]);
 }
 function actionBox(s){
@@ -374,11 +374,60 @@ function showPair(open){
   updateMapScale();
 }
 $('image-toggle').onclick=()=>showPair($('comparison-stage').hidden);
+// Keep Google's interactive embed separate from the simulated Leaflet overlays.
+// Reuse the frame during ordinary refreshes so manual panning and zoom survive.
+function syncGoogle(recenter=false){
+  const site=selected();
+  const stage=$('google-stage');
+  const picker=$('google-site');
+  const toggle=$('google-toggle');
+  if(!site)state.google=false;
+  const active=state.google;
+  map.closest('.map-panel').classList.toggle('google-active',active);
+  stage.hidden=picker.hidden=document.querySelector('.google-foot').hidden=!active;
+  toggle.disabled=!site;
+  toggle.textContent=active?'Back to map':'Google Satellite';
+  toggle.title=active?'Return to the candidate markers and boundaries':'View the selected site in Google satellite imagery online';
+  toggle.setAttribute('aria-pressed',String(active));
+  if(!active){
+    stage.replaceChildren();
+    return;
+  }
+  picker.replaceChildren(...visible().map(s=>new Option('#'+s.rank+' · '+s.name,s.id)));
+  picker.value=String(site.id);
+  if(!navigator.onLine){
+    const notice=document.createElement('p');
+    notice.textContent='Google Satellite needs an internet connection. Choose Back to map for the offline layers.';
+    stage.replaceChildren(notice);
+    return;
+  }
+  if(!recenter&&stage.querySelector('iframe')?.dataset.site===String(site.id))return;
+  const frame=document.createElement('iframe');
+  frame.title='Google satellite imagery near '+site.name+', '+site.town;
+  frame.dataset.site=site.id;
+  frame.referrerPolicy='strict-origin-when-cross-origin';
+  frame.allowFullscreen=true;
+  const params=new URLSearchParams({hl:'en',ll:site.lat+','+site.lon,t:'k',z:'18',output:'embed'});
+  frame.src='https://www.google.com/maps?'+params;
+  stage.replaceChildren(frame);
+  announce('Google Satellite centered on the simulated '+site.name+' location.');
+}
+function setGoogle(active){
+  state.google=active;
+  if(active)showPair(false);
+  syncGoogle();
+  if(!active&&selected())focusSite(state.selected);
+  $('google-toggle').focus({preventScroll:true});
+}
+$('google-toggle').onclick=()=>setGoogle(!state.google);
+$('google-site').onchange=e=>choose(Number(e.target.value),true);
+$('google-recenter').onclick=()=>syncGoogle(true);
+window.addEventListener('offline',()=>{if(state.google)syncGoogle();});
+window.addEventListener('online',()=>{if(state.google)syncGoogle(true);});
 function updateSiteMapCard(){
   const card=$('site-map-card'),s=state.sites.find(v=>v.id===state.focused);card.hidden=!s;map.classList.toggle('focused',!!s);if(!s)return;
   const situation=SITUATIONS[situationOf(s)];
-  const satellite='https://www.google.com/maps/@?api=1&map_action=map&center='+s.lat+'%2C'+s.lon+'&zoom=19&basemap=satellite';
-  card.innerHTML='<div class="site-map-title"><span class="site-map-dot" style="background:'+situation.color+'"></span><strong>'+s.name+'</strong><small>'+s.code+'</small></div><div class="site-map-meta">'+situation.label+' · '+s.area.toFixed(1)+' ha simulated</div><div class="site-map-coords">'+s.lat.toFixed(4)+'° N, '+s.lon.toFixed(4)+'° E · illustrative locator</div>'+'<div class="site-map-actions"><button data-boundary>Zoom to boundary</button><button data-return>All sites</button></div><a class="google-link" href="'+satellite+'" target="_blank" rel="noopener">Google Maps satellite ↗</a>';
+  card.innerHTML='<div class="site-map-title"><span class="site-map-dot" style="background:'+situation.color+'"></span><strong>'+s.name+'</strong><small>'+s.code+'</small></div><div class="site-map-meta">'+situation.label+' · '+s.area.toFixed(1)+' ha simulated</div><div class="site-map-coords">'+s.lat.toFixed(4)+'° N, '+s.lon.toFixed(4)+'° E · illustrative locator</div>'+'<div class="site-map-actions"><button data-boundary>Zoom to boundary</button><button data-return>All sites</button></div><button class="google-link" data-google>Google Satellite · zoom in</button>';
 }
 function openEvidence(){const s=selected();if(!s||s.id!==1||state.month!==1)return;$('evidence-slider').value=50;$('evidence-outline').checked=true;updateEvidence();$('site-evidence').showModal();}
 function updateEvidence(){const v=Number($('evidence-slider').value);$('evidence-current').style.clipPath='inset(0 0 0 '+v+'%)';$('evidence-boundary').style.clipPath='inset(0 0 0 '+v+'%)';$('evidence-boundary').style.visibility=$('evidence-outline').checked?'visible':'hidden';$('evidence-divider').style.left=v+'%';$('evidence-divider').hidden=v===0||v===100;}
@@ -386,7 +435,8 @@ $('evidence-slider').oninput=updateEvidence;$('evidence-outline').onchange=updat
 $('evidence-before').onclick=()=>{$('evidence-slider').value=100;updateEvidence();};$('evidence-after').onclick=()=>{$('evidence-slider').value=0;updateEvidence();};
 $('close-evidence').onclick=()=>$('site-evidence').close();
 
-$('site-map-card').onclick=e=>{if(e.target.closest('[data-boundary]')){
+$('site-map-card').onclick=e=>{if(e.target.closest('[data-google]'))setGoogle(true);
+  if(e.target.closest('[data-boundary]')){
     geo.fitBounds(footprintCoordinates(selected()),{paddingTopLeft:[52,compactMap.matches?150:85],paddingBottomRight:[52,70],maxZoom:18,animate:false});
   }if(e.target.closest('[data-return]'))switchPanel('queue');};
 $('map-credit').onclick=e=>{if(e.target.closest('#credits'))$('attribution').showModal();};

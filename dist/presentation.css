@@ -247,3 +247,35 @@ body.map-full{overflow:hidden}
   .map-tools #zoom-level{font-size:10px}
 }
 .map-full .section-head #expand i{color:#164938} .map-full .section-head #expand{color:#164938} @media(max-width:500px){#map-credit{max-width:100%;font-size:7px}.map-full .map-top{left:9px;right:32px;max-width:none}.map-top .map-mode:first-child{max-width:55%}.map-top .map-mode:last-child{max-width:40%}}
+/* Online satellite view. Leave Google's own controls and attribution unobstructed. */
+.map-panel .section-head{gap:7px}
+.map-panel #image-toggle{margin-right:0}
+#google-toggle,#google-site,.google-foot button{border:0;font:600 13px "Segoe UI",sans-serif;padding:7px 10px;border-radius:6px;white-space:nowrap;cursor:pointer}
+#google-toggle{color:white;background:#17533f;margin-left:auto}
+#google-toggle:disabled{opacity:.5;cursor:default}
+#google-toggle:hover{background:#22674f}
+#image-toggle:not([hidden])+#google-toggle{margin-left:0}
+.google-link{padding:0}
+.google-active .map-heading,.google-active #image-toggle,.google-active .map-foot{display:none}
+.google-active #map>:not(#google-stage){visibility:hidden;pointer-events:none}
+#google-stage:not([hidden]){display:grid;place-items:center;position:absolute;inset:0;background:#e9f2ec}
+#google-stage iframe{display:block;width:100%;height:100%;border:none}
+#google-stage p{max-width:40ch;padding:18px;color:#133e30;line-height:1.5}
+#google-site{min-width:0;max-width:48%;background:#edf5f0;color:#15452e}
+.google-foot:not([hidden]){display:flex;align-items:center;justify-content:space-between;padding:4px 12px;color:#38554b;font-size:12px;gap:10px}
+.google-foot button{color:#15543d;background:#e3f1e9;padding:5px 9px}
+.map-full #google-toggle{background:#cef395;color:#123e2f}
+.map-panel{container-type:inline-size}
+@container (max-width:720px){
+  .map-panel .map-context,.map-panel #expand span{display:none}
+  .map-panel .section-head{padding-inline:7px;gap:5px}
+  .map-panel .section-head #image-toggle,#google-toggle,#google-site{font-size:12px;padding:7px}
+}
+@container (max-width:475px){
+  .map-heading:has(+ #google-site + #image-toggle:not([hidden])){display:none}
+  .section-head .map-heading h2{font-size:14px}
+  .section-head .map-heading i{display:none}
+  .map-panel .section-head #expand{padding:0 6px}
+  .google-foot:not([hidden]){font-size:11px}
+}
+@container (max-width:680px){.google-help{display:none}}
