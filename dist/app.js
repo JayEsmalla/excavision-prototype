@@ -32,8 +32,6 @@ function refresh() {
   $("totals").innerHTML=Object.entries(counts).map(([k,n])=>'<button class="stat-card '+k+'" data-filter="'+k+'" aria-pressed="'+(state.filter===k)+'"><span class="stat-icon">'+icon(k)+'</span><span><span class="stat-label">'+labels[k]+'</span><strong>'+n+'</strong><small>'+subtitles[k]+'</small></span></button>').join('');
   document.querySelector('.stat-card.all').setAttribute('aria-pressed',String(state.filter==='all'));
   $("distribution").innerHTML=Object.entries(counts).filter(([,n])=>n).map(([k,n])=>'<span class="'+k+'" style="flex:'+n+'"></span>').join('');
-  $("slots").textContent=state.capacity;
-  $("decrease").disabled=state.capacity<=0;$("increase").disabled=state.capacity>=20;
   $("queue-size").textContent=visible().length;
   $("list").innerHTML=visible().map(s=>'<button class="site-row '+(state.selected===s.id?'selected':'')+'" data-site="'+s.id+'" aria-pressed="'+(state.selected===s.id)+'" aria-label="Rank '+s.rank+', '+s.name+', '+ACTIONS[s.action]+'"><span class="rank-num '+s.action+'">'+String(s.rank).padStart(2,'0')+'</span><span class="row-name"><b>'+s.name+'</b><small>'+s.town+'</small></span><span class="row-action '+s.action+'">'+({inspect:'Inspect',wait:'Wait',defer:'Defer'})[s.action]+'</span></button>').join('')||'<p class="empty">No matching candidate sites.</p>';
   if(state.focused!==null&&state.focused!==state.selected){state.focused=null;resetMap();}
@@ -49,10 +47,6 @@ function choose(id,fromMap=false){
   if(fromMap){const row=$("list").querySelector('.selected');if(row)$("list").scrollTop+=row.getBoundingClientRect().top-$("list").getBoundingClientRect().top-45;}
   focusSite(s.id);syncExpand();
   announce(s.name+', rank '+s.rank+', '+ACTIONS[s.action]);
-}
-function changeCapacity(n){
-  state.capacity=Math.min(20,Math.max(0,state.capacity+n));refresh();
-  announce(state.capacity+' inspection slots. '+state.sites.filter(s=>s.action==='inspect').length+' sites recommended for inspection.');
 }
 function actionBox(s){
   return '<div class="action-box '+s.action+'">'+icon(s.action)+'<div><small>Recommended action</small><strong>'+ACTIONS[s.action].toUpperCase()+'</strong></div></div>';
@@ -106,7 +100,6 @@ $('filter').onchange=e=>applyFilter(e.target.value);
 document.querySelector('.monitor-stats').onclick=e=>{const item=e.target.closest('[data-filter]');if(item)applyFilter(item.dataset.filter);};
 $('site-search').oninput=e=>{state.query=e.target.value.trim().toLowerCase();refresh();$('list').scrollTop=0;};
 $('period').onchange=e=>{state.month=Number(e.target.value);refresh();announce('Showing '+MONTHS[state.month]+' illustrative data.');};
-$('decrease').onclick=()=>changeCapacity(-1);$('increase').onclick=()=>changeCapacity(1);
 $('close-site').onclick=()=>{state.selected=null;refresh();$('map').focus();};
 document.querySelector('.tabs').onclick=e=>{if(e.target.dataset.tab)setTab(e.target.dataset.tab);};
 document.querySelector('.tabs').onkeydown=e=>{if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;e.preventDefault();const tabs=['overview','ai','trace'];const index=tabs.indexOf(state.tab);const next=e.key==='Home'?0:e.key==='End'?2:(index+(e.key==='ArrowRight'?1:2))%3;setTab(tabs[next]);$('tab-'+state.tab).focus();};
@@ -135,63 +128,24 @@ const markerGroup=L.layerGroup().addTo(geo),polygonGroup=L.layerGroup().addTo(ge
 L.control.scale({imperial:false,position:'bottomright',maxWidth:90}).addTo(geo);
 const cities=[['DAVAO DEL NORTE',125.62,7.712,'province-label'],['Santo Tomas',125.612,7.516],['Kapalong',125.697,7.604],['Tagum City',125.817,7.439],['Asuncion',125.766,7.538],['New Corella',125.823,7.594],['Carmen',125.701,7.362],['Panabo City',125.682,7.302],['Talaingod',125.457,7.602],['San Isidro',125.725,7.756],['Davao Gulf',125.866,7.286,'water-label']];
 for(const [name,lon,lat,cls] of cities)L.marker([lat,lon],{interactive:false,keyboard:false,icon:L.divIcon({className:'geo-place '+(cls||'city-label'),html:name,iconSize:[0,0]})}).addTo(labelGroup);
-// Operator-provided browser credential. No shared keys or credentials in source.
-const basemapSelect=$('basemap-mode'),setup=$('imagery-setup');
-const keyName='excavision.maptilerKey';
-let highKey='';try{highKey=sessionStorage.getItem(keyName)||'';}catch{}
-let high=null,activeTiles=null,tileStatus='offline',tileFailures=0,currentMode='online',requestId=0;
-const satelliteUrl=key=>'https://api.maptiler.com/maps/satellite-v4/256/{z}/{x}/{y}.png?key='+encodeURIComponent(key);
-function installHigh(key){
-  if(high&&geo.hasLayer(high))geo.removeLayer(high);
-  highKey=key;high=L.tileLayer(satelliteUrl(key),{tileSize:256,minZoom:9,maxZoom:19,maxNativeZoom:19,noWrap:true,keepBuffer:1,zIndex:2,referrerPolicy:'strict-origin-when-cross-origin'});
-  watchLayer(high);
-  if(!basemapSelect.querySelector('option[value=high]')){const opt=document.createElement('option');opt.value='high';opt.textContent='High-resolution context';basemapSelect.insertBefore(opt,basemapSelect.querySelector('option[value=configure]'));}
-}
+// Historical satellite context; the packaged mosaic remains available offline.
+const basemapSelect=$('basemap-mode');
+let activeTiles=null,tileStatus='offline',tileFailures=0;
 function updateImageryHint(){
-  const zoom=geo.getZoom()||0,mode=currentMode;
-  $('map-zoom-hint').hidden=zoom<13&&!(mode==='high'&&tileStatus==='fallback');
-  $('map-zoom-hint').textContent=mode==='offline'?'Offline historical mosaic · enlarged pixels':tileStatus==='loading'?'Loading satellite context · offline mosaic beneath':tileStatus==='fallback'?'Some imagery unavailable · fallback context beneath':mode==='high'?'MapTiler satellite context · capture date and resolution vary':'Historical Sentinel-2 context · ~10 m native resolution';
-  $('maptiler-logo').hidden=mode!=='high';const logo=$('maptiler-logo').querySelector('img');if(mode==='high'&&!logo.getAttribute('src'))logo.src='https://api.maptiler.com/resources/logo.svg';
-  $('map-credit').innerHTML=(mode==='high'?'© <a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">MapTiler</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ':'')+'<a href="https://cloudless.eox.at/" target="_blank" rel="noopener">EOX / Copernicus 2016–17</a> · <button id="credits">Credits</button>';
+  const zoom=geo.getZoom()||0,offline=basemapSelect.value==='offline';
+  $('map-zoom-hint').hidden=zoom<13;
+  $('map-zoom-hint').textContent=offline?'Offline historical mosaic · enlarged pixels':tileStatus==='loading'?'Loading satellite context · offline mosaic beneath':tileStatus==='fallback'?'Some imagery unavailable · offline mosaic beneath':'Historical Sentinel-2 context · ~10 m native resolution';
 }
-function watchLayer(layer){
-  layer.on('loading',()=>{if(activeTiles===layer){tileFailures=0;tileStatus='loading';updateImageryHint();}});
-  layer.on('tileerror',()=>{if(activeTiles===layer){tileFailures++;tileStatus='fallback';updateImageryHint();}});
-  layer.on('load',()=>{if(activeTiles===layer){tileStatus=tileFailures?'fallback':'loaded';updateImageryHint();}});
-}
-watchLayer(eox);
+eox.on('loading',()=>{if(activeTiles===eox){tileFailures=0;tileStatus='loading';updateImageryHint();}});
+eox.on('tileerror',()=>{if(activeTiles===eox){tileFailures++;tileStatus='fallback';updateImageryHint();}});
+eox.on('load',()=>{if(activeTiles===eox){tileStatus=tileFailures?'fallback':'loaded';updateImageryHint();}});
 function setBasemap(){
-  let mode=basemapSelect.value;
-  if(mode==='configure'){basemapSelect.value=currentMode;$('imagery-result').textContent='';$('imagery-key').value='';$('imagery-forget').hidden=!highKey;$('imagery-origin').textContent=location.protocol==='file:'?'For an origin-restricted key, serve the app over localhost or use its deployed HTTPS URL.':'Allowed HTTP origin: '+location.origin;setup.showModal();return;}
-  if(activeTiles&&geo.hasLayer(activeTiles))geo.removeLayer(activeTiles);
   if(geo.hasLayer(eox))geo.removeLayer(eox);
-  if(mode==='high'&&!high){mode='online';basemapSelect.value=mode;}
-  currentMode=mode;activeTiles=mode==='high'?high:mode==='online'?eox:null;
-  geo.setMaxZoom(mode==='high'?19:17);tileFailures=0;tileStatus=activeTiles?'loading':'offline';
-  // The packaged mosaic always remains beneath. Avoid duplicate online tile usage.
+  activeTiles=basemapSelect.value==='online'?eox:null;
+  tileFailures=0;tileStatus=activeTiles?'loading':'offline';
   if(activeTiles)activeTiles.addTo(geo);updateImageryHint();
 }
 basemapSelect.onchange=setBasemap;
-if(highKey){installHigh(highKey);basemapSelect.value='high';}
-function setBusy(busy){$('imagery-connect').disabled=busy;$('imagery-key').disabled=busy;$('imagery-forget').disabled=busy;}
-function resetSetup(){requestId++;setBusy(false);$('imagery-key').value='';}
-setup.addEventListener('close',resetSetup);
-$('imagery-cancel').onclick=()=>setup.close();
-$('imagery-forget').onclick=()=>{highKey='';try{sessionStorage.removeItem(keyName);}catch{}basemapSelect.value='online';setBasemap();high=null;basemapSelect.querySelector('option[value=high]')?.remove();setup.close();};
-$('imagery-form').onsubmit=async e=>{
-  e.preventDefault();const key=$('imagery-key').value.trim();if(!key||!/^[a-zA-Z0-9_-]{8,128}$/.test(key)){$('imagery-result').textContent='Enter a valid MapTiler browser API key.';return;}
-  const id=++requestId;setBusy(true);$('imagery-result').textContent='Checking imagery access at the selected location…';
-  // One normal tile request at the candidate location; never bulk-download.
-  const site=selected()||state.sites[0],z=17;
-  const x=Math.floor((site.lon+180)/360*2**z),y=Math.floor((1-Math.asinh(Math.tan(site.lat*Math.PI/180))/Math.PI)/2*2**z);
-  const url=satelliteUrl(key).replace('{z}',z).replace('{x}',x).replace('{y}',y);
-  const ok=await new Promise(resolve=>{const img=new Image();let timer=setTimeout(()=>resolve(false),12000);img.referrerPolicy='strict-origin-when-cross-origin';img.onload=()=>{clearTimeout(timer);resolve(img.naturalWidth>0);};img.onerror=()=>{clearTimeout(timer);resolve(false);};img.src=url;});
-  if(id!==requestId||!setup.open)return;
-  setBusy(false);
-  if(!ok){$('imagery-result').textContent='Unable to load imagery. Check the key, allowed origin, plan quota, and network. Existing map preserved.';return;}
-  try{sessionStorage.setItem(keyName,key);}catch{}
-  installHigh(key);basemapSelect.value='high';setBasemap();if(state.focused!==null)focusSite(state.focused);setup.close();announce('High-resolution satellite context connected.');
-};
 function footprintCoordinates(s){
   const pts=[[-1,-.25],[-.55,-.93],[.42,-.8],[1,.07],[.61,.78],[-.32,.92]],angle=s.id*1.7;
   const unitArea=Math.abs(pts.reduce((sum,[x,y],i)=>{const [nx,ny]=pts[(i+1)%pts.length];return sum+x*ny-nx*y;},0)/2)*1.15*.68;
@@ -223,7 +177,7 @@ function updateMapScale(){
 }
 function layoutMap(){geo.invalidateSize({pan:false,debounceMoveend:true});updateMapScale();}
 function resetMap(){state.focused=null;geo.invalidateSize({pan:false});geo.fitBounds(siteBounds,{paddingTopLeft:[45,65],paddingBottomRight:[45,43],animate:false,maxZoom:12});updateSiteMapCard();updateMapScale();}
-function focusSite(id){const s=state.sites.find(v=>v.id===id);if(!s)return;state.focused=id;geo.invalidateSize({pan:false});geo.setView([s.lat,s.lon],$('basemap-mode').value==='high'?17:16,{animate:false});updateSiteMapCard();updateMapScale();}
+function focusSite(id){const s=state.sites.find(v=>v.id===id);if(!s)return;state.focused=id;geo.invalidateSize({pan:false});geo.setView([s.lat,s.lon],16,{animate:false});updateSiteMapCard();updateMapScale();}
 function updateSiteMapCard(){
   const card=$('site-map-card'),s=state.sites.find(v=>v.id===state.focused);card.hidden=!s;if(!s)return;
   const situation=SITUATIONS[situationOf(s)];

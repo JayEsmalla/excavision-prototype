@@ -457,17 +457,5 @@ main{padding-inline:16px}
 @media(min-width:1120px){.app-shell{height:calc(100dvh - 55px)}}
 @media(max-width:1119px){main{padding-inline:12px}.workspace{grid-template-columns:clamp(205px,25%,260px) minmax(0,1fr)}.workspace.no-detail{grid-template-columns:clamp(205px,25%,260px) minmax(0,1fr)}.workspace.expanded{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:820px){main{padding-inline:10px}.workspace,.workspace.no-detail,.workspace.expanded{grid-template-columns:minmax(0,1fr)}}
-
-/* Imagery access is optional and tucked into the existing basemap selector. */
-#imagery-setup{width:min(450px,94vw);max-width:94vw}
-#imagery-setup p{margin:10px 0}
-#imagery-setup a{color:#236b48;text-decoration:underline}
-.imagery-key-label{display:block;font-size:12px;font-weight:650;margin:14px 0 6px}
-#imagery-key{display:block;width:100%;border:1px solid #cbdad0;background:#fff;padding:10px;border-radius:5px;font:inherit;min-width:0}
-.imagery-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.imagery-actions .primary{margin:0}
-.imagery-actions .secondary{padding:9px 12px;border:1px solid #cbdad0;border-radius:5px;color:#315644;font-size:12px;font-weight:650}
-#imagery-result{color:#795124;font-size:12px;line-height:1.4}
-.provider-logo{position:absolute;z-index:510;bottom:3px;left:8px;display:block;background:#ffffffdf;padding:2px 4px;border-radius:3px}
-.provider-logo img{display:block;width:70px;height:auto}
-.provider-logo[hidden]{display:none}
+/* Keep the ranked list prominent after removing the capacity stepper. */
+.summary .search-field{margin-top:0}
