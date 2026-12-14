@@ -18,7 +18,7 @@ const icons = {
 };
 const icon = name => '<i data-icon="'+name+'" aria-hidden="true"><svg viewBox="0 0 24 24">'+(icons[name]||'')+'</svg></i>';
 document.querySelectorAll('i[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
-const state={month:1,capacity:5,filter:"all",query:"",mapMode:"situation",selected:1,tab:"overview",expanded:false,sites:[]};
+const state={month:1,capacity:5,filter:"all",query:"",mapMode:"situation",selected:1,tab:"overview",expanded:false,focused:null,sites:[]};
 const selected = () => state.sites.find(s=>s.id===state.selected);
 const visible = () => state.sites.filter(s=>(state.filter==="all"||s.action===state.filter)&&(!state.query||[s.name,s.town,s.code].some(v=>v.toLowerCase().includes(state.query))));
 const announce = message => {$("announce").textContent=message;};
@@ -36,17 +36,20 @@ function refresh() {
   $("decrease").disabled=state.capacity<=0;$("increase").disabled=state.capacity>=20;
   $("queue-size").textContent=visible().length;
   $("list").innerHTML=visible().map(s=>'<button class="site-row '+(state.selected===s.id?'selected':'')+'" data-site="'+s.id+'" aria-pressed="'+(state.selected===s.id)+'" aria-label="Rank '+s.rank+', '+s.name+', '+ACTIONS[s.action]+'"><span class="rank-num '+s.action+'">'+String(s.rank).padStart(2,'0')+'</span><span class="row-name"><b>'+s.name+'</b><small>'+s.town+'</small></span><span class="row-action '+s.action+'">'+({inspect:'Inspect',wait:'Wait',defer:'Defer'})[s.action]+'</span></button>').join('')||'<p class="empty">No matching candidate sites.</p>';
+  if(state.focused!==null&&state.focused!==state.selected){state.focused=null;resetMap();}
   $("workspace").classList.toggle('no-detail',!selected());
   $("workspace").classList.toggle('expanded',state.expanded);
   renderDetails();renderSites();layoutMap();
 }
 function choose(id,fromMap=false){
-  state.selected=id;state.expanded=false;
+  const keepExpanded=fromMap&&state.expanded,wasFocused=state.focused!==null;
+  state.selected=id;state.expanded=keepExpanded;
   refresh();
   const s=selected();if(!s)return;
   const point=project(s.lon,s.lat);const x=point.x*camera.size+camera.left,y=point.y*camera.size+camera.top;
   if(x<65||x>$("map").clientWidth-65||y<65||y>$("map").clientHeight-45){camera.cx=point.x;camera.cy=point.y;layoutMap();}
   if(fromMap){const row=$("list").querySelector('.selected');if(row)$("list").scrollTop+=row.getBoundingClientRect().top-$("list").getBoundingClientRect().top-45;}
+  if(fromMap||wasFocused)focusSite(s.id);
   announce(s.name+', rank '+s.rank+', '+ACTIONS[s.action]);
 }
 function changeCapacity(n){
@@ -59,7 +62,7 @@ function actionBox(s){
 function overview(s){
   const isPair=s.id===1&&state.month===1;
   const evidence=evidencePanel(s);
-  return '<div class="metrics"><div><div class="metric-title">'+icon('probability')+(s.stale?'Carried-forward score':'Illustrative model score')+'</div><div class="metric-value">'+s.prob+'<span>%</span></div><div class="prob-line"><b style="width:'+s.prob+'%"></b></div></div><div><div class="metric-title">'+icon('area')+'Est. footprint</div><div class="metric-value">'+s.area.toFixed(1)+' <span>ha</span></div></div></div>'+evidence+'<div class="photo-title"><h3>Imagery comparison</h3><small>Illustrative</small></div>'+
+  return '<div class="metrics"><div><div class="metric-title">'+icon('probability')+(s.stale?'Carried-forward score':'Illustrative model score')+'</div><div class="metric-value">'+s.prob+'<span>%</span></div><div class="prob-line"><b style="width:'+s.prob+'%"></b></div></div><div><div class="metric-title">'+icon('area')+'Est. footprint</div><div class="metric-value">'+s.area.toFixed(1)+' <span>ha</span></div></div></div>'+evidence+'<div class="photo-title"><h3>Imagery comparison</h3>'+ (isPair?'<button class="evidence-open" data-evidence>Open close-up</button>':'<small>Illustrative</small>')+'</div>'+
   (isPair?'<div class="compare" style="--split:50%"><img src="assets/previous.jpg" alt="Illustrative previous riverbend"><img class="compare-current" src="assets/current.jpg" alt="Illustrative current riverbend with exposed soil"><span class="compare-date previous">MAR 2024</span><span class="compare-date current">APR 2024</span><div class="compare-handle" aria-hidden="true"><span>‹ ›</span></div><input type="range" min="0" max="100" value="50" aria-label="Before and after imagery comparison"></div><p class="caption">Generated imagery comparison · not observed satellite evidence.</p>':'<p class="caption empty-evidence">A paired imagery example is available for Pandapan in the April 2024 cycle.</p>')+'<div class="decision-note"><strong>'+icon('info')+'Why '+ACTIONS[s.action].toLowerCase()+'?</strong><p>'+decisionReason(s)+'</p></div>';
 }
 function evidencePanel(s){
@@ -96,6 +99,7 @@ function renderDetails(){
   $("tab-body").setAttribute('aria-labelledby','tab-'+state.tab);
   $("tab-body").innerHTML=({overview,ai:explanation,trace})[state.tab](s);
   const comparison=$("tab-body").querySelector('.compare input');if(comparison)comparison.oninput=()=>comparison.parentElement.style.setProperty('--split',comparison.value+'%');
+  const evidenceButton=$("tab-body").querySelector('[data-evidence]');if(evidenceButton)evidenceButton.onclick=openEvidence;
 }
 function setTab(tab){state.tab=tab;renderDetails();$("tab-body").scrollTop=0;}
 $('list').addEventListener('click',e=>{const item=e.target.closest('[data-site]');if(item)choose(Number(item.dataset.site));});
@@ -115,7 +119,13 @@ const project=(lon,lat)=>({x:((lon+180)/360*4096-3473)/11,y:((1-Math.asinh(Math.
 const candidatePoints=SITE_ROWS.map(row=>project(row[3],row[2]));
 const bounds={minX:Math.min(...candidatePoints.map(p=>p.x)),maxX:Math.max(...candidatePoints.map(p=>p.x)),minY:Math.min(...candidatePoints.map(p=>p.y)),maxY:Math.max(...candidatePoints.map(p=>p.y))};
 const initialCenter={x:(bounds.minX+bounds.maxX)/2,y:(bounds.minY+bounds.maxY)/2};
-const camera={cx:initialCenter.x,cy:initialCenter.y,zoom:1,minZoom:1,size:1,left:0,top:0};
+const camera={cx:initialCenter.x,cy:initialCenter.y,zoom:1,minZoom:1,size:1,left:0,top:0,base:1};
+const MAX_ZOOM=160;
+const tileNodes=new Map();let tileTimer=0;
+let imageryStatus="offline";
+const worldKm=lat=>40075.017*Math.cos(lat*Math.PI/180)*11/4096;
+const pinPaths={inspect:"M8 12l3 3 6-7",capacity:"M8 8h8M8 16h8M9 8c0 4 6 4 6 8M15 8c0 4-6 4-6 8",evidence:"M9 9a3 3 0 1 1 4 3c-1 1-1 2-1 3m0 3h.01",stale:"M8 12a4 4 0 1 0 4-4m-4 0v4h4m0-2v3l2 1",confounder:"M8 12h8",blocked:"m9 9 6 6m0-6-6 6",wait:"M12 7v5l3 2",defer:"M8 12h8",high:"m8 12 3 3 6-7",low:"M12 7v6m0 3h.01"};
+function locatorSvg(key){return '<svg class="locator-svg" viewBox="0 0 36 44" aria-hidden="true"><path class="locator-body" d="M18 2C9 2 3 9 3 18c0 11 15 24 15 24s15-13 15-24C33 9 27 2 18 2Z"/><circle class="locator-core" cx="18" cy="17" r="10.5"/><g transform="translate(6 5)" class="locator-icon"><path d="'+(pinPaths[key]||pinPaths.evidence)+'"/></g></svg>';}
 const map=$('map');
 const cities=[['DAVAO DEL NORTE',125.62,7.712,'province-label'],['Santo Tomas',125.612,7.516],['Kapalong',125.697,7.604],['Tagum City',125.817,7.439],['Asuncion',125.766,7.538],['New Corella',125.823,7.594],['Carmen',125.701,7.362],['Panabo City',125.682,7.302],['Talaingod',125.457,7.602],['San Isidro',125.725,7.756],['Davao Gulf',125.866,7.286,'water-label']];
 function posStyle(lon,lat){const p=project(lon,lat);return 'left:'+p.x*100+'%;top:'+p.y*100+'%';}
@@ -127,19 +137,24 @@ function mapPalette(){return state.mapMode==="situation"?SITUATIONS:state.mapMod
 function mapStyle(s){const k=mapKey(s),item=mapPalette()[k];return '--tone:'+item.color;}
 function updateMapLegend(sites){
   const palette=mapPalette(),title={situation:"DECISION SITUATIONS",quality:"OBSERVATION QUALITY",action:"RECOMMENDATION"}[state.mapMode];
-  $('map-legend').innerHTML='<h3>'+title+'</h3>'+Object.entries(palette).map(([k,v])=>'<div><b class="swatch" style="--tone:'+v.color+'">'+v.symbol+'</b><span>'+v.label+'</span><strong>'+sites.filter(s=>mapKey(s)===k).length+'</strong></div>').join('');
+  $('map-legend').innerHTML='<h3>'+title+'</h3>'+Object.entries(palette).map(([k,v])=>'<div><b class="legend-pin" style="--tone:'+v.color+'">'+locatorSvg(k)+'</b><span>'+v.label+'</span><strong>'+sites.filter(s=>mapKey(s)===k).length+'</strong></div>').join('');
 }
 function renderSites(){
   const sites=visible();
   updateMapLegend(sites);
-  $('markers').innerHTML=sites.map(s=>{const k=mapKey(s),item=mapPalette()[k];return '<button class="marker situ-marker '+k+(s.id===state.selected?' active':'')+'" data-site="'+s.id+'" style="'+posStyle(s.lon,s.lat)+';'+mapStyle(s)+'" aria-label="'+s.code+' '+s.name+', '+item.label+', '+ACTIONS[s.action]+'" title="'+s.name+' · '+item.label+' · rank '+s.rank+'">'+(state.mapMode==='action'?s.rank:item.symbol)+(s.id===state.selected?'<span class="map-tag">'+s.name+' <small>'+s.code+'</small></span>':'')+'</button>';}).join('');
-  renderShapes(sites);
+  $('markers').innerHTML=sites.map(s=>{const k=mapKey(s),item=mapPalette()[k];return '<button class="marker situ-marker locator '+k+(s.id===state.selected?' active':'')+'" data-site="'+s.id+'" style="'+posStyle(s.lon,s.lat)+';'+mapStyle(s)+'" aria-label="'+s.code+' '+s.name+', '+item.label+', '+ACTIONS[s.action]+'. Zoom to site" title="'+s.name+' · '+item.label+' · rank '+s.rank+'">'+locatorSvg(k)+'<span class="locator-rank">'+s.rank+'</span><span class="locator-label">'+s.name+' <small>'+s.code+'</small></span></button>';}).join('');
+  renderShapes(sites);updateSiteMapCard();
 }
 function renderShapes(sites){
   // Symbols have a minimum screen size so the illustrative sites can be selected at province scale.
   const pts=[[-1,-.25],[-.55,-.93],[.42,-.8],[1,.07],[.61,.78],[-.32,.92]];
   $('polygons').innerHTML=sites.map(s=>{
-    const p=project(s.lon,s.lat),r=Math.max(.72*Math.sqrt(s.area),(s.id===state.selected?12500:9000)/Math.max(camera.size,400)),a=s.id*1.7;
+    const p=project(s.lon,s.lat),a=s.id*1.7;
+    // Scale the illustrative polygon to its stated area in the local Web Mercator approximation.
+    // Overview symbols are intentionally enlarged for legibility; close-up polygons use area scale.
+    const unitArea=Math.abs(pts.reduce((sum,[x,y],i)=>{const [nx,ny]=pts[(i+1)%pts.length];return sum+x*ny-nx*y;},0)/2)*1.15*.68;
+    const trueR=1000*Math.sqrt(s.area*.01/unitArea)/worldKm(s.lat);
+    const r=camera.zoom>=5?trueR:Math.max(trueR,(s.id===state.selected?10000:7000)/Math.max(camera.size,400));
     const outline=pts.map(([x,y])=>{const dx=(x*1.15*Math.cos(a)-y*.68*Math.sin(a)),dy=(x*1.15*Math.sin(a)+y*.68*Math.cos(a));return (p.x*1000+r*dx)+','+(p.y*1000+r*dy);}).join(' ');
     return '<polygon class="shape '+mapKey(s)+(s.id===state.selected?' active':'')+'" style="'+mapStyle(s)+'" data-site="'+s.id+'" points="'+outline+'"><title>'+s.code+' · '+s.name+'</title></polygon>';
   }).join('');
@@ -147,10 +162,10 @@ function renderShapes(sites){
 function layoutMap(){
   const w=map.clientWidth,h=map.clientHeight;if(!w||!h)return;
   // Fit the candidate extent with padding, while keeping the packaged mosaic covering the viewport.
-  const cover=Math.max(w,h),fit=Math.min((w-52)/(bounds.maxX-bounds.minX),(h-52)/(bounds.maxY-bounds.minY));
+  const cover=Math.max(w,h),fit=Math.min((w-72)/(bounds.maxX-bounds.minX),(h-105)/(bounds.maxY-bounds.minY));
   const base=Math.max(cover,fit);
-  camera.minZoom=cover/base;
-  camera.zoom=Math.max(camera.minZoom,Math.min(12,camera.zoom));
+  camera.base=base;camera.minZoom=cover/base;
+  camera.zoom=Math.max(camera.minZoom,Math.min(MAX_ZOOM,camera.zoom));
   camera.size=base*camera.zoom;
   const halfW=w/(camera.size*2),halfH=h/(camera.size*2);
   camera.cx=Math.min(1-halfW,Math.max(halfW,camera.cx));camera.cy=Math.min(1-halfH,Math.max(halfH,camera.cy));
@@ -160,14 +175,70 @@ function layoutMap(){
   const kmPerPx=40075.017*Math.cos(latitude)*11/4096/camera.size;
   const km=[.1,.2,.5,1,2,5,10,20,50].filter(k=>k/kmPerPx<=70).pop()||.1;
   $('scale-text').textContent=km<1?km*1000+' m':km+' km';$('scale-line').style.width=km/kmPerPx+'px';
-  $('zoomin').disabled=camera.zoom>=12;$('zoomout').disabled=camera.zoom<=camera.minZoom+1e-6;renderShapes(visible());
+  $('zoomin').disabled=camera.zoom>=MAX_ZOOM;$('zoomout').disabled=camera.zoom<=camera.minZoom+1e-6;map.classList.toggle('site-scale',camera.zoom>=5);renderShapes(visible());
+  $('map-zoom-hint').hidden=camera.zoom<5;updateImageryHint();scheduleTiles();
+  $('map-foot-label').textContent=camera.zoom>=5?'Illustrative area-scaled boundaries':'Simulated footprints · overview symbols enlarged';
+  $('map-view-label').textContent=camera.zoom>=5?'Site scale · WGS 84':'WGS 84';
 }
-function resetMap(){Object.assign(camera,{cx:initialCenter.x,cy:initialCenter.y,zoom:1});layoutMap();}
+function resetMap(){state.focused=null;Object.assign(camera,{cx:initialCenter.x,cy:initialCenter.y,zoom:1});layoutMap();camera.cy=initialCenter.y-18/camera.size;layoutMap();updateSiteMapCard();}
+function updateImageryHint(){
+  $('map-zoom-hint').textContent=imageryStatus==='online'?'EOxCloudless 2016 · ~10 m source resolution · context only':imageryStatus==='loading'?'Loading finer satellite context · offline mosaic visible':imageryStatus==='partial'?'Partial online coverage · historical mosaic fallback':'Enlarged historical mosaic · no added spatial detail';
+}
+function scheduleTiles(){
+  clearTimeout(tileTimer);
+  if(camera.zoom<5||!$('online-imagery').checked){for(const node of tileNodes.values())node.remove();tileNodes.clear();imageryStatus='offline';updateImageryHint();return;}
+  tileTimer=setTimeout(renderDetailTiles,90);
+}
+function renderDetailTiles(){
+  if(camera.zoom<5||!$('online-imagery').checked)return;
+  // Request only visible tiles, never a bulk download. Local imagery remains beneath.
+  const z=camera.size>=10000?14:13,factor=2**(z-12),side=11*factor,x0=3473*factor,y0=1957*factor;
+  const w=map.clientWidth,h=map.clientHeight;
+  const minX=Math.max(0,Math.floor(-camera.left/camera.size*side)),maxX=Math.min(side-1,Math.floor((w-camera.left)/camera.size*side));
+  const minY=Math.max(0,Math.floor(-camera.top/camera.size*side)),maxY=Math.min(side-1,Math.floor((h-camera.top)/camera.size*side));
+  const wanted=new Set();
+  for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++)wanted.add(z+'/'+y+'/'+x);
+  for(const [key,node] of tileNodes)if(!wanted.has(key)){node.remove();tileNodes.delete(key);}
+  function status(){const all=[...tileNodes.values()];imageryStatus=all.length&&all.every(n=>n.dataset.status==='loaded')?'online':all.some(n=>n.dataset.status==='loading')?'loading':all.some(n=>n.dataset.status==='loaded')?'partial':'offline';updateImageryHint();}
+  for(const key of wanted){
+    if(tileNodes.has(key))continue;
+    const [level,y,x]=key.split('/').map(Number);
+    const img=document.createElement('img');img.alt='';img.draggable=false;img.dataset.status='loading';img.style.cssText='left:'+(x*100/side)+'%;top:'+(y*100/side)+'%;width:'+(100/side+.0001)+'%;height:'+(100/side+.0001)+'%';
+    img.onload=()=>{img.dataset.status='loaded';status();};img.onerror=()=>{img.dataset.status='failed';status();};
+    tileNodes.set(key,img);$('detail-tiles').append(img);
+    img.src='https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/'+level+'/'+(y0+y)+'/'+(x0+x)+'.jpg';
+  }
+  status();
+}
+function focusSite(id){
+  const s=state.sites.find(v=>v.id===id);if(!s||!map.clientWidth||!map.clientHeight)return;
+  state.focused=id;const p=project(s.lon,s.lat);layoutMap();
+  // The short dimension spans about 1.1 km at the first site-scale view.
+  const desired=Math.min(map.clientWidth,map.clientHeight)*worldKm(s.lat)/1.1;
+  Object.assign(camera,{cx:p.x,cy:p.y,zoom:Math.min(MAX_ZOOM,Math.max(5,desired/camera.base))});
+  layoutMap();updateSiteMapCard();
+}
+function updateSiteMapCard(){
+  const card=$('site-map-card'),s=state.sites.find(v=>v.id===state.focused);
+  $('focus-site').disabled=!selected();
+  card.hidden=!s;
+  if(!s)return;
+  const situation=SITUATIONS[situationOf(s)];
+  card.innerHTML='<div class="site-map-title"><span class="site-map-dot" style="background:'+situation.color+'"></span><strong>'+s.name+'</strong><small>'+s.code+'</small></div><div class="site-map-meta">'+situation.label+' · '+s.area.toFixed(1)+' ha simulated</div><div class="site-map-coords">'+s.lat.toFixed(4)+'° N, '+s.lon.toFixed(4)+'° E · illustrative locator</div><div class="site-map-actions"><button data-map-overview>← Overview</button>'+(s.id===1&&state.month===1?'<button data-map-evidence>View close-up evidence</button>':'')+'</div>';
+}
+function openEvidence(){const s=selected();if(!s||s.id!==1||state.month!==1)return;$('evidence-slider').value=0;$('evidence-outline').checked=true;updateEvidence();$('site-evidence').showModal();}
+function updateEvidence(){const v=Number($('evidence-slider').value);$('evidence-current').style.clipPath='inset(0 0 0 '+v+'%)';$('evidence-boundary').style.clipPath='inset(0 0 0 '+v+'%)';$('evidence-boundary').style.visibility=$('evidence-outline').checked?'visible':'hidden';$('evidence-divider').style.left=v+'%';$('evidence-divider').hidden=v===0||v===100;}
+$('evidence-slider').oninput=updateEvidence;$('evidence-outline').onchange=updateEvidence;
+$('evidence-before').onclick=()=>{$('evidence-slider').value=100;updateEvidence();};$('evidence-after').onclick=()=>{$('evidence-slider').value=0;updateEvidence();};
+$('close-evidence').onclick=()=>$('site-evidence').close();
+$('site-map-card').onclick=e=>{if(e.target.closest('[data-map-overview]'))resetMap();if(e.target.closest('[data-map-evidence]'))openEvidence();};
 function zoom(factor,x=map.clientWidth/2,y=map.clientHeight/2){
-  const scale=Math.max(camera.minZoom,Math.min(12,camera.zoom*factor)),u=(x-camera.left)/camera.size,v=(y-camera.top)/camera.size;
+  const scale=Math.max(camera.minZoom,Math.min(MAX_ZOOM,camera.zoom*factor)),u=(x-camera.left)/camera.size,v=(y-camera.top)/camera.size;
   const size=camera.size*scale/camera.zoom;camera.cx=u-(x-map.clientWidth/2)/size;camera.cy=v-(y-map.clientHeight/2)/size;camera.zoom=scale;layoutMap();
 }
-$('zoomin').onclick=()=>zoom(1.4);$('zoomout').onclick=()=>zoom(1/1.4);$('home').onclick=resetMap;
+$('zoomin').onclick=()=>zoom(1.4);$('zoomout').onclick=()=>zoom(1/1.4);$('home').onclick=resetMap;$('focus-site').onclick=()=>{if(selected())focusSite(selected().id);};
+map.addEventListener('dblclick',e=>{if(e.target.closest('.map-top,.map-legend,.map-tools,.credit,.site-map-card,[data-site]'))return;e.preventDefault();const r=map.getBoundingClientRect();zoom(1.8,e.clientX-r.left,e.clientY-r.top);});
+$('online-imagery').onchange=()=>{scheduleTiles();};
 $('map-mode').onchange=e=>{state.mapMode=e.target.value;renderSites();announce('Map visualization: '+e.target.selectedOptions[0].textContent);};
 $('layers').onclick=()=>{const open=$('layer-menu').hidden;$('layer-menu').hidden=!open;$('layers').setAttribute('aria-expanded',String(open));};
 $('places').onchange=e=>{$('place-labels').style.display=e.target.checked?'':'none';};$('shapes').onchange=e=>{$('polygons').style.display=e.target.checked?'':'none';};
@@ -175,7 +246,7 @@ function toggleExpanded(){state.expanded=!state.expanded;refresh();syncExpand();
 function syncExpand(){const btn=$('expand');btn.innerHTML=icon(state.expanded?'collapse':'expand');btn.title=state.expanded?'Restore workspace':'Expand map';btn.setAttribute('aria-label',btn.title);}
 $('expand').onclick=toggleExpanded;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(state.expanded)toggleExpanded();$('layer-menu').hidden=true;$('layers').setAttribute('aria-expanded','false');}});
-map.addEventListener('wheel',e=>{if(e.target.closest('.map-top,.map-legend,.map-tools,.credit'))return;e.preventDefault();const r=map.getBoundingClientRect();zoom(Math.exp(-Math.sign(e.deltaY)*.16),e.clientX-r.left,e.clientY-r.top);},{passive:false});
+map.addEventListener('wheel',e=>{if(e.target.closest('.map-top,.map-legend,.map-tools,.credit,.site-map-card'))return;e.preventDefault();const r=map.getBoundingClientRect();zoom(Math.exp(-Math.sign(e.deltaY)*.16),e.clientX-r.left,e.clientY-r.top);},{passive:false});
 map.addEventListener('keydown',e=>{
   if(e.target!==map)return;
   const directions={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
@@ -184,7 +255,7 @@ map.addEventListener('keydown',e=>{
 });
 let drag=null,suppressClick=false;
 map.addEventListener('pointerdown',e=>{
-  if(!e.isPrimary||e.button!==0||e.target.closest('.map-top,.map-legend,.map-tools,.credit'))return;
+  if(!e.isPrimary||e.button!==0||e.target.closest('.map-top,.map-legend,.map-tools,.credit,.site-map-card'))return;
   drag={id:e.pointerId,x:e.clientX,y:e.clientY,cx:camera.cx,cy:camera.cy,moved:false};suppressClick=false;
 });
 map.addEventListener('pointermove',e=>{
@@ -195,8 +266,8 @@ map.addEventListener('pointermove',e=>{
 });
 function finishDrag(){if(drag){suppressClick=drag.moved;drag=null;}map.classList.remove('dragging');}
 window.addEventListener('pointerup',finishDrag);window.addEventListener('pointercancel',finishDrag);
-map.addEventListener('click',e=>{if(suppressClick){suppressClick=false;return;}const item=e.target.closest('[data-site]');if(item){choose(Number(item.dataset.site),true);syncExpand();}if(!e.target.closest('.map-top')){$('layer-menu').hidden=true;$('layers').setAttribute('aria-expanded','false');}});
-$('map-credit').innerHTML='<a href="https://cloudless.eox.at/" target="_blank" rel="noopener">Sentinel-2 cloudless</a> · <a href="https://eox.at/" target="_blank" rel="noopener">EOX</a> · <button id="credits" aria-label="Imagery attribution">Credits</button>';
+map.addEventListener('click',e=>{if(e.target.closest('.site-map-card,.map-tools,.map-top,.map-legend,.credit'))return;if(suppressClick){suppressClick=false;return;}const item=e.target.closest('[data-site]');if(item){choose(Number(item.dataset.site),true);syncExpand();}if(!e.target.closest('.map-top')){$('layer-menu').hidden=true;$('layers').setAttribute('aria-expanded','false');}});
+$('map-credit').innerHTML='<a href="https://cloudless.eox.at/" target="_blank" rel="noopener">Sentinel-2 cloudless</a> · <a href="https://eox.at/" target="_blank" rel="noopener">EOX</a> · Copernicus 2016/17 · <button id="credits" aria-label="Imagery attribution">Credits</button>';
 $('credits').onclick=()=>$('attribution').showModal();
 $('close-attribution').onclick=()=>$('attribution').close();
 function openPanel(view){
@@ -224,5 +295,5 @@ document.querySelector('.app-nav').onclick=e=>{
   else openPanel(view);
 };
 $('close-workspace').onclick=()=>$('workspace-dialog').close();
-new ResizeObserver(layoutMap).observe(map);refresh();
+new ResizeObserver(()=>{layoutMap();}).observe(map);refresh();resetMap();
 
