@@ -58,7 +58,7 @@ function actionBox(s){
 }
 function overview(s){
   const isPair=s.id===1&&state.month===1;
-  return actionBox(s)+'<div class="metrics"><div><div class="metric-title">'+icon('probability')+'Illustrative model score</div><div class="metric-value">'+s.prob+'<span>%</span></div><div class="prob-line"><b style="width:'+s.prob+'%"></b></div></div><div><div class="metric-title">'+icon('area')+'Est. footprint</div><div class="metric-value">'+s.area.toFixed(1)+' <span>ha</span></div></div></div><div class="quality-line">Observation quality<span class="quality '+s.quality.toLowerCase()+'">'+icon('signal')+s.quality+'</span></div><div class="photo-title"><h3>Imagery comparison</h3><small>Illustrative</small></div>'+
+  return '<div class="metrics"><div><div class="metric-title">'+icon('probability')+'Illustrative model score</div><div class="metric-value">'+s.prob+'<span>%</span></div><div class="prob-line"><b style="width:'+s.prob+'%"></b></div></div><div><div class="metric-title">'+icon('area')+'Est. footprint</div><div class="metric-value">'+s.area.toFixed(1)+' <span>ha</span></div></div></div><div class="quality-line">Observation quality<span class="quality '+s.quality.toLowerCase()+'">'+icon('signal')+s.quality+'</span></div><div class="photo-title"><h3>Imagery comparison</h3><small>Illustrative</small></div>'+
   (isPair?'<div class="compare" style="--split:50%"><img src="assets/previous.jpg" alt="Illustrative previous riverbend"><img class="compare-current" src="assets/current.jpg" alt="Illustrative current riverbend with exposed soil"><span class="compare-date previous">MAR 2024</span><span class="compare-date current">APR 2024</span><div class="compare-handle" aria-hidden="true"><span>‹ ›</span></div><input type="range" min="0" max="100" value="50" aria-label="Before and after imagery comparison"></div><p class="caption">Generated imagery comparison · not observed satellite evidence.</p>':'<p class="caption empty-evidence">A paired imagery example is available for Pandapan in the April 2024 cycle.</p>')+'<div class="decision-note"><strong>'+icon('info')+'Why '+ACTIONS[s.action].toLowerCase()+'?</strong><p>'+decisionReason(s)+'</p></div>';
 }
 function decisionReason(s){
@@ -83,7 +83,7 @@ function trace(s){
 }
 function renderDetails(){
   const s=selected();if(!s)return;
-  $("site-header").innerHTML='<div class="site-id-row"><span class="site-id">SITE '+s.code+'</span><span class="rank-label">Priority <b>#'+s.rank+'</b> / 20</span></div><h2>'+s.name+'</h2><div class="site-location">'+icon('pin')+s.town+', Davao del Norte</div>';
+  $("site-header").innerHTML='<div class="site-id-row"><span class="site-id">SITE '+s.code+'</span><span class="rank-label">Priority <b>#'+s.rank+'</b> / '+state.sites.length+'</span></div><div class="site-heading-row"><h2>'+s.name+'</h2><span class="site-recommendation '+s.action+'" aria-label="Recommended action: '+ACTIONS[s.action]+'">'+icon(s.action)+ACTIONS[s.action]+'</span></div><div class="site-location">'+icon('pin')+s.town+', Davao del Norte</div>';
   document.querySelectorAll('[data-tab]').forEach(el=>{el.setAttribute('aria-selected',String(el.dataset.tab===state.tab));el.setAttribute('aria-controls','tab-body');el.tabIndex=el.dataset.tab===state.tab?0:-1;});
   $("tab-body").setAttribute('aria-labelledby','tab-'+state.tab);
   $("tab-body").innerHTML=({overview,ai:explanation,trace})[state.tab](s);
@@ -104,8 +104,10 @@ $('guide').onclick=()=>$('help').showModal();$('close-guide').onclick=()=>$('hel
 $('start-demo').onclick=()=>{Object.assign(state,{month:1,capacity:5,selected:1,filter:'all',query:'',tab:'overview',expanded:false});$('period').value='1';$('filter').value='all';$('site-search').value='';$('help').close();$('list').scrollTop=0;resetMap();refresh();syncExpand();};
 // This packaged mosaic starts at XYZ tile (3473, 1957), zoom 12, and spans eleven tiles.
 const project=(lon,lat)=>({x:((lon+180)/360*4096-3473)/11,y:((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*4096-1957)/11});
-const initialCenter=project(125.712,7.519);
-const camera={cx:initialCenter.x,cy:initialCenter.y,zoom:1,size:1,left:0,top:0};
+const candidatePoints=SITE_ROWS.map(row=>project(row[3],row[2]));
+const bounds={minX:Math.min(...candidatePoints.map(p=>p.x)),maxX:Math.max(...candidatePoints.map(p=>p.x)),minY:Math.min(...candidatePoints.map(p=>p.y)),maxY:Math.max(...candidatePoints.map(p=>p.y))};
+const initialCenter={x:(bounds.minX+bounds.maxX)/2,y:(bounds.minY+bounds.maxY)/2};
+const camera={cx:initialCenter.x,cy:initialCenter.y,zoom:1,minZoom:1,size:1,left:0,top:0};
 const map=$('map');
 const cities=[['DAVAO DEL NORTE',125.62,7.712,'province-label'],['Santo Tomas',125.612,7.516],['Kapalong',125.697,7.604],['Tagum City',125.817,7.439],['Asuncion',125.766,7.538],['New Corella',125.823,7.594],['Carmen',125.701,7.362],['Panabo City',125.682,7.302],['Talaingod',125.457,7.602],['San Isidro',125.725,7.756],['Davao Gulf',125.866,7.286,'water-label']];
 function posStyle(lon,lat){const p=project(lon,lat);return 'left:'+p.x*100+'%;top:'+p.y*100+'%';}
@@ -119,14 +121,19 @@ function renderShapes(sites){
   // Symbols have a minimum screen size so the illustrative sites can be selected at province scale.
   const pts=[[-1,-.25],[-.55,-.93],[.42,-.8],[1,.07],[.61,.78],[-.32,.92]];
   $('polygons').innerHTML=sites.map(s=>{
-    const p=project(s.lon,s.lat),r=Math.max(.72*Math.sqrt(s.area),18500/Math.max(camera.size,400)),a=s.id*1.7;
+    const p=project(s.lon,s.lat),r=Math.max(.72*Math.sqrt(s.area),(s.id===state.selected?12500:9000)/Math.max(camera.size,400)),a=s.id*1.7;
     const outline=pts.map(([x,y])=>{const dx=(x*1.15*Math.cos(a)-y*.68*Math.sin(a)),dy=(x*1.15*Math.sin(a)+y*.68*Math.cos(a));return (p.x*1000+r*dx)+','+(p.y*1000+r*dy);}).join(' ');
     return '<polygon class="shape '+s.action+(s.id===state.selected?' active':'')+'" data-site="'+s.id+'" points="'+outline+'"><title>'+s.code+' · '+s.name+'</title></polygon>';
   }).join('');
 }
 function layoutMap(){
   const w=map.clientWidth,h=map.clientHeight;if(!w||!h)return;
-  camera.size=Math.max(w,h)*1.52*camera.zoom;
+  // Fit the candidate extent with padding, while keeping the packaged mosaic covering the viewport.
+  const cover=Math.max(w,h),fit=Math.min((w-52)/(bounds.maxX-bounds.minX),(h-52)/(bounds.maxY-bounds.minY));
+  const base=Math.max(cover,fit);
+  camera.minZoom=cover/base;
+  camera.zoom=Math.max(camera.minZoom,Math.min(12,camera.zoom));
+  camera.size=base*camera.zoom;
   const halfW=w/(camera.size*2),halfH=h/(camera.size*2);
   camera.cx=Math.min(1-halfW,Math.max(halfW,camera.cx));camera.cy=Math.min(1-halfH,Math.max(halfH,camera.cy));
   camera.left=w/2-camera.cx*camera.size;camera.top=h/2-camera.cy*camera.size;
@@ -135,11 +142,11 @@ function layoutMap(){
   const kmPerPx=40075.017*Math.cos(latitude)*11/4096/camera.size;
   const km=[.1,.2,.5,1,2,5,10,20,50].filter(k=>k/kmPerPx<=70).pop()||.1;
   $('scale-text').textContent=km<1?km*1000+' m':km+' km';$('scale-line').style.width=km/kmPerPx+'px';
-  $('zoomin').disabled=camera.zoom>=12;$('zoomout').disabled=camera.zoom<=.67;renderShapes(visible());
+  $('zoomin').disabled=camera.zoom>=12;$('zoomout').disabled=camera.zoom<=camera.minZoom+1e-6;renderShapes(visible());
 }
 function resetMap(){Object.assign(camera,{cx:initialCenter.x,cy:initialCenter.y,zoom:1});layoutMap();}
 function zoom(factor,x=map.clientWidth/2,y=map.clientHeight/2){
-  const scale=Math.max(.67,Math.min(12,camera.zoom*factor)),u=(x-camera.left)/camera.size,v=(y-camera.top)/camera.size;
+  const scale=Math.max(camera.minZoom,Math.min(12,camera.zoom*factor)),u=(x-camera.left)/camera.size,v=(y-camera.top)/camera.size;
   const size=camera.size*scale/camera.zoom;camera.cx=u-(x-map.clientWidth/2)/size;camera.cy=v-(y-map.clientHeight/2)/size;camera.zoom=scale;layoutMap();
 }
 $('zoomin').onclick=()=>zoom(1.4);$('zoomout').onclick=()=>zoom(1/1.4);$('home').onclick=resetMap;
@@ -193,7 +200,7 @@ document.querySelector('.app-nav').onclick=e=>{
   const btn=e.target.closest('[data-view]');if(!btn)return;
   const view=btn.dataset.view;
   if(view==='monitor'){state.expanded=false;refresh();syncExpand();$('map').focus();}
-  else if(view==='analysis'){if(!selected()){state.query='';$('site-search').value='';applyFilter('all');choose(state.sites[0].id);}state.expanded=false;refresh();syncExpand();setTab('ai');$('tab-ai').focus();}
+  else if(view==='analysis'){if(!selected()){state.query='';$('site-search').value='';applyFilter('all');choose(state.sites[0].id);}state.expanded=false;refresh();syncExpand();setTab('ai');$('tab-ai').focus({preventScroll:true});if(window.innerWidth<1120)$('detail').scrollIntoView({block:'start',behavior:'smooth'});}
   else if(view==='help')$('help').showModal();
   else openPanel(view);
 };
