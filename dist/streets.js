@@ -45,9 +45,9 @@ streetLayer.createTile=function({x,y,z}){
       }else if(z>=13){
         line('waterway','#7bdbffbb',1.6);line('water','#7bdbffbb',1.4);
       }
-      if(!streetsOnly)ctx.globalAlpha=z<13?.54:.83;
+      if(!streetsOnly)ctx.globalAlpha=z<12?.27:z<14?.5:.8;
       const road=Math.max(1,Math.min(14,2**(z-14)));
-      const main=Math.max(2,road*1.6);
+      const main=!streetsOnly&&z<12?1.25:Math.max(2,road*1.6);
       line('transportation',streetsOnly?'#cdd1cb':'#17362c90',road+1.8);
       line('main',streetsOnly?'#cba863':'#473219aa',main+2);
       line('transportation',streetsOnly?'#fff':'#ffffffbd',road);

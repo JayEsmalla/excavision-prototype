@@ -23,7 +23,7 @@ const icon = name => '<i data-icon="'+name+'" aria-hidden="true"><svg viewBox="0
 document.querySelectorAll('i[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
 const narrowScreen=window.matchMedia("(max-width: 760px)");
 const compactMap=window.matchMedia("(max-width: 1090px)");
-const state={google:false,month:1,capacity:5,scenario:'balanced',finalCycle:false,filter:"all",query:"",mapMode:"action",selected:1,tab:"overview",expanded:false,panel:"queue",panelCollapsed:false,legendCollapsed:compactMap.matches,focused:null,sites:[]};
+const state={month:1,capacity:5,scenario:'balanced',finalCycle:false,filter:"all",query:"",mapMode:"action",selected:1,tab:"overview",expanded:false,panel:"queue",panelCollapsed:false,legendCollapsed:compactMap.matches,focused:null,sites:[]};
 const selected = () => state.sites.find(s=>s.id===state.selected);
 const visible = () => state.sites.filter(s=>(state.filter==="all"||s.action===state.filter)&&(!state.query||[s.name,s.town,s.code].some(v=>v.toLowerCase().includes(state.query))));
 const announce = message => {$("announce").textContent=message;};
@@ -32,13 +32,13 @@ function refresh() {
   // Keep an open analysis on the same track if its recommendation changes.
   if(state.panel==='analysis'&&selected()&&!visible().includes(selected())){
     state.filter='all';
-    $('filter').value='all';
   }
   if(!visible().includes(selected()))state.selected=visible()[0]?.id??null;
   const counts=Object.fromEntries(Object.keys(ACTIONS).map(k=>[k,state.sites.filter(s=>s.action===k).length]));
-  const blocked=state.sites.filter(s=>s.reason==='blocked').length;
-  $('allocation').textContent='Ranked by the benefit of inspecting now';
-  $('scenario-text').textContent=MONTHS[state.month]+'  ·  '+SCENARIOS[state.scenario].label+' scenario'+(state.finalCycle?'  ·  Final cycle':'');
+  $('allocation').textContent=state.query||state.filter!=='all'
+    ?'Showing '+visible().length+' of '+state.sites.length+' sites · original ranks retained'
+    :'Ranked by the benefit of inspecting now';
+  $('scenario-text').textContent=SCENARIOS[state.scenario].label+(state.finalCycle?' · Final':'');
   $('scenario-description').textContent={
     balanced:'Use the default trade-off between unnecessary visits and missed disturbances.',
     falseAlarm:'Give more weight to avoiding unnecessary field visits.',
@@ -46,31 +46,39 @@ function refresh() {
   }[state.scenario];
   $('minus').disabled=state.capacity===0;
   $('plus').disabled=state.capacity===SITE_ROWS.length;
-  $('export').disabled=!visible().length;
-  const labels={inspect:"Inspect",wait:"Wait / Reassess",defer:"Deprioritize"};
-  const subtitles={inspect:counts.inspect+' of '+state.capacity+' slots used',wait:state.finalCycle?'Disabled in final cycle':'Review next cycle',defer:blocked?blocked+' closed at capacity':'No visit this cycle'};
-  $("site-total").textContent=state.sites.length;
-  $("totals").innerHTML=Object.entries(counts).map(([k,n])=>'<button class="stat-card '+k+'" data-filter="'+k+'" aria-pressed="'+(state.filter===k)+'"><span class="stat-icon">'+icon(k)+'</span><span><span class="stat-label">'+labels[k]+'</span><strong>'+n+'</strong><small>'+subtitles[k]+'</small></span></button>').join('');
+  const labels={inspect:'Inspect',wait:'Wait',defer:'Deprioritize'};
+  $('slot-count').textContent=counts.inspect+' / '+state.capacity+' slots used';
+  $('site-total').textContent=state.sites.length;
+  $('totals').innerHTML=Object.entries(counts).map(([k,n])=>
+    '<button class="stat-card '+k+'" data-filter="'+k+'" aria-pressed="'+(state.filter===k)+'"><strong>'+n+'</strong><span>'+labels[k]+'</span></button>'
+  ).join('');
   document.querySelector('.stat-card.all').setAttribute('aria-pressed',String(state.filter==='all'));
-  $("distribution").innerHTML=Object.entries(counts).filter(([,n])=>n).map(([k,n])=>'<span class="'+k+'" style="flex:'+n+'"></span>').join('');
-  $("queue-size").textContent=visible().length;
-  $("list").innerHTML=visible().map(s=>'<button class="site-row '+(state.selected===s.id?'selected':'')+'" data-site="'+s.id+'" aria-pressed="'+(state.selected===s.id)+'" aria-label="Rank '+s.rank+', '+s.name+', '+ACTIONS[s.action]+', inspection advantage '+signed(s.advantage)+'"><span class="rank-num '+s.action+'">'+String(s.rank).padStart(2,'0')+'</span><span class="row-name"><b>'+s.name+'</b><small>'+s.town+'</small></span><span class="row-action '+s.action+'">'+(s.reason==='blocked'?'Closed':({inspect:'Inspect',wait:'Wait',defer:'Deprioritize'})[s.action])+'</span>'+icon('chevron')+'</button>').join('')||'<p class="empty">No sites match this search and filter.</p><button id="clear-search">Show all sites</button>';
+  $('queue-size').textContent=visible().length;
+  const candidates=visible();
+  $("list").innerHTML=candidates.map((s,i)=>{
+    const cutoff=i>0&&candidates[i-1].action==='inspect'&&s.action!=='inspect'&&!state.query;
+    const divider=cutoff?'<div class="cutoff">'+(counts.inspect===state.capacity?(state.capacity===1?'Only slot assigned':'All '+state.capacity+' slots assigned'):'No further visits recommended')+'</div>':'';
+    return divider+'<button class="site-row '+(state.selected===s.id?'selected':'')+'" data-site="'+s.id+'" aria-pressed="'+(state.selected===s.id)+'" aria-label="Rank '+s.rank+', '+s.name+', '+s.prob+' percent, '+ACTIONS[s.action]+', inspection advantage '+signed(s.advantage)+'"><span class="rank-num '+s.action+'">'+s.rank+'</span><span class="row-name"><b>'+s.name+'</b><small>'+s.town+'</small></span><span class="row-score">'+s.prob+'%'+(s.stale?'<small>Prior</small>':'')+'</span><span class="row-action '+s.action+'">'+(s.reason==='blocked'?'Closed':labels[s.action])+'</span>'+icon('chevron')+'</button>';
+  }).join('')||'<p class="empty">No sites match this search and filter.</p><button id="clear-search">Show all sites</button>';
   if(state.focused!==null&&state.focused!==state.selected){state.focused=null;resetMap();}
   $("workspace").classList.toggle('no-detail',!selected());
   $("workspace").classList.toggle('expanded',state.expanded);
   if(!selected())state.panel="queue";
-  syncPanel();renderDetails();renderSites();layoutMap();syncGoogle();
+  syncPanel();renderDetails();renderSites();layoutMap();
 }
 function syncPanel(){
   const analysis=state.panel==="analysis"&&!!selected();
   if(!analysis||state.month!==1||state.selected!==1)showPair(false);
   $('queue-panel').hidden=analysis;
   $('detail').hidden=!analysis;
-  $('panel-queue').setAttribute('aria-selected',String(!analysis));
-  $('panel-analysis').setAttribute('aria-selected',String(analysis));
-  $('panel-queue').tabIndex=analysis?-1:0;
-  $('panel-analysis').tabIndex=analysis?0:-1;
-  $('panel-analysis').disabled=!selected();
+  $('queue-label').hidden=analysis;
+  $('slot-count').hidden=analysis;
+  $('panel-queue').hidden=!analysis;
+  $('step-sites').hidden=!analysis;
+  const candidates=visible();
+  const index=candidates.indexOf(selected());
+  $('prev-site').disabled=index<=0;
+  $('next-site').disabled=index<0||index>=candidates.length-1;
   $('context-panel').classList.toggle('panel-collapsed',state.panelCollapsed);
   $('workspace').classList.toggle('panel-minimized',state.panelCollapsed);
   $('panel-toggle').setAttribute('aria-expanded',String(!state.panelCollapsed));
@@ -82,30 +90,30 @@ function switchPanel(panel){
   state.panel=panel;state.panelCollapsed=false;syncPanel();layoutMap();
   if(panel==='queue'){
     resetMap();
-    $('list').querySelector('.selected')?.scrollIntoView({block:'nearest'});
-  }else focusSite(state.selected);
+    const row=$('list').querySelector('.selected');
+    row?.scrollIntoView({block:'nearest'});
+    row?.focus({preventScroll:true});
+  }else{focusSite(state.selected);$('panel-queue').focus({preventScroll:true});}
 }
 function choose(id,fromMap=false){
   state.selected=id;state.panel='analysis';state.panelCollapsed=false;state.tab='overview';
   refresh();const s=selected();if(!s)return;
-  focusSite(s.id,!fromMap&&!state.expanded&&!state.google);syncExpand();$('tab-body').scrollTop=0;
-  if(narrowScreen.matches&&!state.expanded&&!fromMap)$(state.google?'google-toggle':s.id===1&&state.month===1?'map':'context-panel').scrollIntoView({block:'start',behavior:'instant'});
+  focusSite(s.id);syncExpand();$('tab-body').scrollTop=0;
+  if(!state.expanded)$('panel-queue').focus({preventScroll:true});
+  if(narrowScreen.matches&&!state.expanded&&!fromMap)$('context-panel').scrollIntoView({block:'start',behavior:'instant'});
   announce(s.name+', rank '+s.rank+', '+ACTIONS[s.action]);
-}
-function actionBox(s){
-  return '<div class="action-box '+s.action+'">'+icon(s.action)+'<div><small>Recommended action</small><strong>'+ACTIONS[s.action].toUpperCase()+'</strong></div></div>';
 }
 function comparisonMarkup(){return '<div class="compare" style="--split:50%"><img src="assets/previous.jpg" alt="Illustrative previous riverbend"><img class="compare-current" src="assets/current.jpg" alt="Illustrative current riverbend with exposed soil"><span class="compare-date previous">MAR 2024</span><span class="compare-date current">APR 2024</span><div class="compare-handle" aria-hidden="true"><span>‹ ›</span></div><input type="range" min="0" max="100" value="50" aria-label="Before and after imagery comparison"></div>';}
 function overview(s){
   const isPair=s.id===1&&state.month===1;
-  const heading={inspect:'Why inspect now?',wait:'Why wait?',defer:'Why deprioritize?'};
+  const heading={inspect:'Why inspect now?',wait:'Why wait?',defer:s.reason==='blocked'?'Why close without a visit?':'Why deprioritize?'};
   const reason='<div class="decision-note"><strong>'+heading[s.action]+'</strong><p>'+decisionReason(s)+'</p></div>';
-  const metrics='<div class="metrics"><div><div class="metric-title">'+icon('probability')+(s.stale?'Carried-forward score':'Simulated probability')+'</div><div class="metric-value">'+s.prob+'<span>%</span></div><div class="prob-line"><b style="width:'+s.prob+'%"></b></div></div><div><div class="metric-title">'+icon('area')+'Estimated area</div><div class="metric-value">'+s.area.toFixed(1)+' <span>ha</span></div></div></div>';
-  const closeup=isPair?'<button class="open-pair" data-evidence>Compare images with boundary ↗</button>':'';
+  const metrics='<div class="metrics"><div><div class="metric-title">'+icon('probability')+(s.stale?'Carried-forward score':'Event probability')+'</div><div class="metric-value">'+s.prob+'<span>%</span></div><div class="prob-line"><b style="width:'+s.prob+'%"></b></div></div><div><div class="metric-title">'+icon('area')+'Estimated area</div><div class="metric-value">'+s.area.toFixed(1)+' <span>ha</span></div></div></div>';
+  const closeup=isPair?'<button class="open-pair" data-evidence><img src="assets/previous.jpg" alt=""><img src="assets/current.jpg" alt=""><span>View change outline<small>March – April 2024</small></span>'+icon('expand')+'</button>':'';
   return reason+metrics+closeup+evidencePanel(s);
 }
 function evidencePanel(s){
-  return '<section class="evidence-panel"><div class="evidence-title"><strong>Observation quality</strong><span class="quality '+s.quality.toLowerCase()+'">'+(s.stale?'Stale':s.quality)+' · '+Number((s.q*100).toFixed(1))+'%'+'</span></div><div class="sensor-grid">'+[['Sentinel-2 optical',s.opt],['Sentinel-1 radar',s.rad]].map(([label,v])=>'<div><span>'+label+'</span><b>'+Math.round(v*100)+'%</b><div class="sensor-track"><span style="width:'+v*100+'%"></span></div></div>').join('')+'</div><div class="evidence-context"><span>Simulated observation</span><strong>'+s.context+'</strong>'+(s.stale?'<p>Prior March score carried forward; observation age: one cycle.</p>':'')+'<p>Previous waits · '+s.waited+'/3 · '+(s.waitEligible?'Reassessment eligible':state.finalCycle?'Final cycle':'Waiting limit reached')+'</p></div></section>';
+  return '<section class="evidence-panel"><div class="evidence-title"><strong>Observation quality</strong><span class="quality '+s.quality.toLowerCase()+'">'+(s.stale?'Stale':s.quality)+' · '+Number((s.q*100).toFixed(1))+'%'+'</span></div><div class="sensor-grid">'+[['Sentinel-2 optical',s.opt],['Sentinel-1 radar',s.rad]].map(([label,v])=>'<div><span>'+label+'</span><b>'+Math.round(v*100)+'%</b><div class="sensor-track"><span style="width:'+v*100+'%"></span></div></div>').join('')+'</div><div class="evidence-context"><span>Surface change</span><strong>'+s.context+'</strong>'+(s.stale?'<p>March estimate · one cycle old.</p>':'')+'<p>Previous waits · '+s.waited+'/3 · '+(s.waitEligible?'Reassessment eligible':state.finalCycle?'Final cycle':'Waiting limit reached')+'</p></div></section>';
 }
 function decisionReason(s){
   if(s.reason==='blocked')return (state.finalCycle?'The final cycle disables waiting.':'The three-wait limit has been reached.')+' No slot was available despite a positive advantage. This track closes without inspection.';
@@ -124,9 +132,9 @@ function factorChart(s){
   return '<div class="chart-key"><span><b style="background:#5182ad"></b>Decreases score</span><span><b style="background:#c45b4b"></b>Increases score</span></div>'+lines;
 }
 function explanation(s){
-  if(s.stale)return '<h3>Stale evidence</h3><p class="tab-intro">No new usable observations are available in this simulated cycle. The prior score is carried forward; no current-cycle feature attribution is generated.</p>'+evidencePanel(s);
-  const description=s.prob>=70?'In this simulated explanation, vegetation loss, exposed soil and persistent surface changes increase the illustrative disturbance score.':s.prob>=45?'Vegetation loss and exposed soil raise the illustrative score. Radar and water variation temper the evidence for a persistent disturbance.':'Limited vegetation loss and weak persistence lower the illustrative score. The surface changes provide little evidence for a quarrying disturbance.';
-  return '<h3>What influences the score?</h3><p class="tab-intro">Longer bars have more influence. This example shows how TreeSHAP would explain the model before calibration.</p>'+factorChart(s)+'<p class="explanation">'+description+'</p><p class="caption">Simulated calibrated probability: <b>'+s.prob+'%</b>. The bars show changes in raw score units, independently of probability calibration.</p>';
+  if(s.stale)return '<h3>March score carried forward</h3><p class="tab-intro">Neither sensor supplied usable data in April, so there are no new score factors to show.</p>'+evidencePanel(s);
+  const description=s.prob>=70?'Vegetation loss, exposed soil and persistent surface changes increase the disturbance score.':s.prob>=45?'Vegetation loss and exposed soil raise the illustrative score. Radar and water variation temper the evidence for a persistent disturbance.':'Limited vegetation loss and weak persistence lower the illustrative score. The surface changes provide little evidence for a quarrying disturbance.';
+  return '<h3>Feature contributions</h3><p class="tab-intro">Effects on the Random Forest score before calibration.</p>'+factorChart(s)+'<p class="explanation">'+description+'</p><p class="caption">Calibrated probability: <b>'+s.prob+'%</b>. The bars show changes in raw score units, independently of probability calibration.</p>';
 }
 const signed=n=>(n>0?'+':'')+n.toFixed(4);
 function trace(s){
@@ -135,12 +143,12 @@ function trace(s){
   const max=Math.max(...Object.values(s.cost));
   const bars=['inspect','wait','defer'].map(key=>{
     const value=s.cost[key];
-    return '<div class="cost-row"><div><span>'+ACTIONS[key]+'</span><b>'+
+    return '<div class="cost-row"><div><span>'+ACTIONS[key]+(key===s.action?' <em class="chosen">Selected</em>':'')+'</span><b>'+
       (value===null?'Disabled':value.toFixed(4))+'</b></div>'+
       (value===null?'':'<div class="cost-track"><span class="'+key+'" style="width:'+100*value/max+'%"></span></div>')+'</div>';
   }).join('');
   const rows=[
-    ['Simulated probability',s.prob+'%'],
+    ['Event probability',s.prob+'%'],
     ['Optical / radar',Math.round(s.opt*100)+'% / '+Math.round(s.rad*100)+'%'],
     ['Mean quality',s.quality+' · '+s.q.toFixed(3)],
     ['Evidence age',s.stale?'1 cycle · carried':'Current cycle'],
@@ -148,7 +156,7 @@ function trace(s){
     ['Waiting',s.waitEligible?'Eligible':state.finalCycle?'Final cycle':'Limit reached'],
     ['Rank / available slots','#'+s.rank+' / '+state.capacity]
   ];
-  return '<h3>'+label+' · simulated costs</h3><p class="tab-intro">Lower normalized cost is better. Only positive advantages compete for slots.</p>'+
+  return '<h3>'+label+' · simulated costs</h3><p class="tab-intro">Shorter bars mean lower cost. A visit also needs an available slot.</p>'+
     '<div class="cost-chart">'+bars+'</div><div class="advantage"><strong>Inspection advantage Δ</strong><b>'+signed(s.advantage)+'</b><small>'+
     ACTIONS[s.alternative]+' − Inspect = '+s.cost[s.alternative].toFixed(4)+' − '+s.cost.inspect.toFixed(4)+'</small></div>'+
     '<p class="explanation">'+decisionReason(s)+'</p>'+
@@ -158,7 +166,7 @@ function trace(s){
     (s.waitEligible?'<p>Wait = p × '+delay+' + '+review+' + '+s.future.toFixed(4)+'</p>'+
     '<p>The last term averages the cheaper of inspection and deprioritization at two equally likely hypothetical next scores ('+s.next.join(' and ')+'). These examples use the '+['lower','middle','upper'][s.tier]+' probability third and '+s.quality.toLowerCase()+' quality. They are not fitted forecasts.</p>':'<p>Waiting is excluded from this calculation.</p>')+
     '<p>Ties in advantage use ascending site ID. Filtering preserves the full allocation.</p></details>'+
-    '<dl class="trace-list">'+rows.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>'+actionBox(s);
+    '<dl class="trace-list">'+rows.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>';
 }
 function renderDetails(){
   const s=selected();if(!s)return;
@@ -176,10 +184,27 @@ $('list').addEventListener('click',e=>{if(e.target.id==='clear-search'){
     return;
   }
   const item=e.target.closest('[data-site]');if(item)choose(Number(item.dataset.site));});
-function applyFilter(value){state.filter=value;state.panel='queue';state.panelCollapsed=false;state.expanded=false;$('filter').value=value;refresh();syncExpand();$('list').scrollTop=0;}
-$('filter').onchange=e=>{applyFilter(e.target.value);resetMap();};
+// Link the ranked list and map without changing the current selection.
+function highlightSite(id){
+  document.querySelectorAll('.preview-site').forEach(el=>el.classList.remove('preview-site'));
+  if(id&&state.panel==='queue'){
+    document.querySelectorAll('[data-site="'+id+'"]').forEach(el=>el.classList.add('preview-site'));
+  }
+}
+for(const root of [$('list'),$('geo-map')]){
+  for(const event of ['pointerover','focusin']){
+    root.addEventListener(event,e=>highlightSite(e.target.closest('[data-site]')?.dataset.site));
+  }
+  for(const event of ['pointerleave','focusout'])root.addEventListener(event,()=>highlightSite());
+}
+function applyFilter(value){
+  state.filter=value;
+  state.panel='queue';
+  state.panelCollapsed=false;
+  refresh();
+  $('list').scrollTop=0;
+}
 document.querySelector('.monitor-stats').onclick=e=>{const item=e.target.closest('[data-filter]');if(!item)return;
-  state.query=$('site-search').value='';
   applyFilter(state.filter===item.dataset.filter?'all':item.dataset.filter);
   resetMap();
   document.querySelector('.stat-card[aria-pressed=true]').focus({preventScroll:true});
@@ -193,7 +218,7 @@ for(const [id,change] of [['minus',-1],['plus',1]]){
 }
 function updatePolicy(source){
   const previous=state.sites;
-  const adjusting=source!=='demo'&&state.capacity!==Number($('slots').value)&&state.scenario===$('scenario').value&&state.finalCycle===$('final-cycle').checked;
+  const adjusting=source!=='reset'&&state.capacity!==Number($('slots').value)&&state.scenario===$('scenario').value&&state.finalCycle===$('final-cycle').checked;
   state.capacity=Number($('slots').value);
   state.scenario=$('scenario').value;
   state.finalCycle=$('final-cycle').checked;
@@ -205,7 +230,7 @@ function updatePolicy(source){
     if(!change)feedback='No change in recommendations';
     else if(changes.length>1)feedback=changes.length+' sites changed recommendation';
     else feedback=change.name+(change.action==='inspect'?' now gets a slot':change.reason==='blocked'?' closes without a slot':change.action==='wait'?' will wait for reassessment':' leaves the inspection list');
-    $('scenario-text').textContent+=' · '+feedback;
+    $('allocation').textContent=feedback;
   }
   if(state.panel==='queue'){
     const row=change&&$('list').querySelector('[data-site="'+change.id+'"]');
@@ -218,21 +243,35 @@ function updatePolicy(source){
   announce(feedback+' '+state.capacity+' slots. '+state.sites.filter(s=>s.action==='inspect').length+' sites to inspect.'+(state.finalCycle?'. Waiting disabled.':''));
 }
 for(const id of ['scenario','slots','final-cycle'])$(id).onchange=updatePolicy;
-$('export').onclick=()=>{
-  const rows=[['Mode','Period','Scenario','Slots','Final cycle','ID','Site','Municipality','Rank','Score (%)','Optical','Radar','Quality','Stale','Prior waits','Wait eligible','Inspect cost','Wait cost','Deprioritize cost','Advantage','Action','Reason'],
-    ...visible().map(s=>['Simulation',MONTHS[state.month],SCENARIOS[state.scenario].label,state.capacity,state.finalCycle,s.code,s.name,s.town,s.rank,s.prob,s.opt,s.rad,s.q,s.stale,s.waited,s.waitEligible,s.cost.inspect,s.cost.wait,s.cost.defer,s.advantage,ACTIONS[s.action],s.reason])];
-  const csv=rows.map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
-  const link=document.createElement('a');
-  link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
-  link.download='excavision-demo-'+MONTHS[state.month].replace(' ','-')+'-'+state.scenario+'-'+state.capacity+(state.finalCycle?'-final':'')+'.csv';
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-};
 $('period').onchange=e=>{state.month=Number(e.target.value);refresh();if(state.panel==='analysis')focusSite(state.selected);announce('Showing '+MONTHS[state.month]+' illustrative data.');};
 $('panel-queue').onclick=()=>switchPanel('queue');
-$('panel-analysis').onclick=()=>switchPanel('analysis');
 $('panel-toggle').onclick=()=>{state.panelCollapsed=!state.panelCollapsed;syncPanel();layoutMap();};
-document.querySelector('.context-switch').onkeydown=e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const next=e.key==='Home'?'queue':e.key==='End'?'analysis':state.panel==='queue'?'analysis':'queue';if(next==='analysis'&&!selected())return;switchPanel(next);$('panel-'+next).focus();};
+function stepSite(offset){
+  const sites=visible();
+  const next=sites[sites.indexOf(selected())+offset];
+  if(!next)return;
+  state.selected=next.id;
+  state.panel='analysis';
+  state.panelCollapsed=false;
+  refresh();
+  focusSite(next.id);
+  $('tab-body').scrollTop=0;
+  announce(next.name+', rank '+next.rank+', '+ACTIONS[next.action]);
+}
+$('prev-site').onclick=()=>stepSite(-1);
+$('next-site').onclick=()=>stepSite(1);
+function closeLayers(){ $('layers').open=false; }
+$('layer-done').onclick=()=>{closeLayers();$('layers').querySelector('summary').focus();};
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#layers'))closeLayers();});
+document.addEventListener('focusin',e=>{if(!e.target.closest('#layers'))closeLayers();});
+$('restore-policy').onclick=()=>{
+  $('slots').value='5';
+  $('scenario').value='balanced';
+  $('final-cycle').checked=false;
+  updatePolicy('reset');
+  $('options').close();
+  announce('Balanced policy restored, five slots.');
+};
 document.querySelector('.tabs').onclick=e=>{if(e.target.dataset.tab)setTab(e.target.dataset.tab);};
 document.querySelector('.tabs').onkeydown=e=>{if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;e.preventDefault();const tabs=['overview','ai','trace'];const index=tabs.indexOf(state.tab);const next=e.key==='Home'?0:e.key==='End'?2:(index+(e.key==='ArrowRight'?1:2))%3;setTab(tabs[next]);$('tab-'+state.tab).focus();};
 const pinPaths={inspect:"M8 12l3 3 6-7",capacity:"M8 8h8M8 16h8M9 8c0 4 6 4 6 8M15 8c0 4-6 4-6 8",evidence:"M9 9a3 3 0 1 1 4 3c-1 1-1 2-1 3m0 3h.01",stale:"M8 12a4 4 0 1 0 4-4m-4 0v4h4m0-2v3l2 1",confounder:"M8 12h8",blocked:"m9 9 6 6m0-6-6 6",wait:"M12 7v5l3 2",defer:"M8 12h8",high:"m8 12 3 3 6-7",low:"M12 7v6m0 3h.01"};
@@ -277,12 +316,11 @@ function updateImageryHint(){
   $('zoom-level').textContent='Z'+Number(zoom.toFixed(1));
   const center=geo.project(geo.getCenter(),14).divideBy(256).floor();
   const detailed=!!STREETS['14-'+center.x+'-'+center.y];
-  const hasVector=mode==='hybrid'||mode==='streets';
-  const status=zoom>=13.5&&detailed?'Local street detail':'Regional roads only';
-  $('map-view-label').textContent=mode==='streets'?status:tileStatus==='fallback'||mode==='offline'?'Offline imagery · 2016–17':'Historical imagery · 2016–17';
+  const hasVector=mode==='hybrid';
+  const status=zoom>=13.5&&detailed?'Local roads':'Regional roads';
+  $('map-view-label').textContent=tileStatus==='fallback'||mode==='offline'?'Offline imagery · 2016–17':'Historical imagery · 2016–17';
   $('map-zoom-hint').hidden=zoom<13;
   if(map.classList.contains('comparing')){$('map-view-label').textContent='March → April 2024';return;}
-  if(mode==='streets'){$('map-zoom-hint').hidden=true;return;}
   const enlarged=zoom>(detailed||tileStatus==='loaded'?14:12);
   $('map-zoom-hint').textContent=(hasVector?status+' · ':'')+(enlarged?'Satellite pixels enlarged':'Historical satellite context');
 }
@@ -293,13 +331,12 @@ function setBasemap(){
   if(geo.hasLayer(eox))geo.removeLayer(eox);
   if(geo.hasLayer(closeups))geo.removeLayer(closeups);
   const mode=basemapSelect.value;
-  map.classList.toggle('street-view',mode==='streets');
   if(geo.hasLayer(streetLayer))geo.removeLayer(streetLayer);
   activeTiles=mode==='online'||mode==='hybrid'?eox:null;
   tileFailures=0;tileStatus=activeTiles?'loading':'offline';
   if(activeTiles)activeTiles.addTo(geo);
   else if(mode==='offline')closeups.addTo(geo);
-  if(mode==='hybrid'||mode==='streets')streetLayer.addTo(geo);
+  if(mode==='hybrid')streetLayer.addTo(geo);
   updateImageryHint();
 }
 basemapSelect.onchange=setBasemap;
@@ -327,8 +364,9 @@ function renderSites(){
 }
 function updateMapScale(){
   const z=geo.getZoom()||0;map.classList.toggle('site-scale',z>=14);
-  if(z>=14){if(geo.hasLayer(labelGroup))geo.removeLayer(labelGroup);}else if(!geo.hasLayer(labelGroup))geo.addLayer(labelGroup);
-  $('map-foot-label').textContent=z>=14?'Illustrative site boundary':'Simulated sites · numbers show rank';
+  map.classList.toggle('boundary-scale',z>=16);
+  if(z>=14||z<11){if(geo.hasLayer(labelGroup))geo.removeLayer(labelGroup);}else if(!geo.hasLayer(labelGroup))geo.addLayer(labelGroup);
+  $('map-foot-label').textContent=z>=14?'Simulated footprint':'Numbers indicate priority rank';
   updateImageryHint();
   if(map.classList.contains('comparing')){
     $('map-foot-label').textContent='Generated example · not satellite evidence';
@@ -338,24 +376,25 @@ function updateMapScale(){
 }
 function layoutMap(){geo.invalidateSize({pan:false,debounceMoveend:true});updateMapScale();}
 function resetMap(){state.focused=null;showPair(false);geo.invalidateSize({pan:false});geo.fitBounds(siteBounds,{paddingTopLeft:[45,compactMap.matches?66:50],paddingBottomRight:[45,compactMap.matches?57:32],animate:false,maxZoom:12});updateSiteMapCard();updateMapScale();}
-function focusSite(id,compare=false){
+function focusSite(id){
   const s=state.sites.find(v=>v.id===id);
   if(!s)return;
   geo.invalidateSize({pan:false});
-  geo.setView([s.lat,s.lon],Math.max(14,geo.getZoom()),{animate:false});
+  geo.setView([s.lat,s.lon],14,{animate:false});
   state.focused=id;
   updateSiteMapCard();
   updateMapScale();
-  showPair(compare&&id===1&&state.month===1);
+  showPair(false);
 }
 function showPair(open){
   const stage=$('comparison-stage');
   const available=state.focused===1&&state.month===1&&state.panel==='analysis';
   const showing=available&&open;
+  if(showing)closeLayers();
   $('image-toggle').hidden=!available;
   $('image-toggle').textContent=showing?'View map':'Compare images';
-  $('map-title').textContent=showing?'Pandapan':'Candidate map';
-  document.querySelector('.map-context').textContent=showing?'Drag the divider to compare':state.focused?'':'Select a numbered site to review it';
+  $('map-title').textContent=showing?'Image comparison':state.focused?(selected()?.name||'Site boundary'):'Disturbance candidates';
+  document.querySelector('.map-context').textContent=showing?'Pandapan':state.focused?selected()?.town||'':'Sentinel-1 / Sentinel-2 screening';
   stage.hidden=!showing;
   map.classList.toggle('comparing',showing);
   map.setAttribute('aria-label',showing?'Generated image comparison':'Satellite map. Use arrow keys to pan and plus or minus to zoom.');
@@ -374,60 +413,12 @@ function showPair(open){
   updateMapScale();
 }
 $('image-toggle').onclick=()=>showPair($('comparison-stage').hidden);
-// Keep Google's interactive embed separate from the simulated Leaflet overlays.
-// Reuse the frame during ordinary refreshes so manual panning and zoom survive.
-function syncGoogle(recenter=false){
-  const site=selected();
-  const stage=$('google-stage');
-  const picker=$('google-site');
-  const toggle=$('google-toggle');
-  if(!site)state.google=false;
-  const active=state.google;
-  map.closest('.map-panel').classList.toggle('google-active',active);
-  stage.hidden=picker.hidden=document.querySelector('.google-foot').hidden=!active;
-  toggle.disabled=!site;
-  toggle.textContent=active?'Back to map':'Google Satellite';
-  toggle.title=active?'Return to the candidate markers and boundaries':'View the selected site in Google satellite imagery online';
-  toggle.setAttribute('aria-pressed',String(active));
-  if(!active){
-    stage.replaceChildren();
-    return;
-  }
-  picker.replaceChildren(...visible().map(s=>new Option('#'+s.rank+' · '+s.name,s.id)));
-  picker.value=String(site.id);
-  if(!navigator.onLine){
-    const notice=document.createElement('p');
-    notice.textContent='Google Satellite needs an internet connection. Choose Back to map for the offline layers.';
-    stage.replaceChildren(notice);
-    return;
-  }
-  if(!recenter&&stage.querySelector('iframe')?.dataset.site===String(site.id))return;
-  const frame=document.createElement('iframe');
-  frame.title='Google satellite imagery near '+site.name+', '+site.town;
-  frame.dataset.site=site.id;
-  frame.referrerPolicy='strict-origin-when-cross-origin';
-  frame.allowFullscreen=true;
-  const params=new URLSearchParams({hl:'en',ll:site.lat+','+site.lon,t:'k',z:'18',output:'embed'});
-  frame.src='https://www.google.com/maps?'+params;
-  stage.replaceChildren(frame);
-  announce('Google Satellite centered on the simulated '+site.name+' location.');
-}
-function setGoogle(active){
-  state.google=active;
-  if(active)showPair(false);
-  syncGoogle();
-  if(!active&&selected())focusSite(state.selected);
-  $('google-toggle').focus({preventScroll:true});
-}
-$('google-toggle').onclick=()=>setGoogle(!state.google);
-$('google-site').onchange=e=>choose(Number(e.target.value),true);
-$('google-recenter').onclick=()=>syncGoogle(true);
-window.addEventListener('offline',()=>{if(state.google)syncGoogle();});
-window.addEventListener('online',()=>{if(state.google)syncGoogle(true);});
 function updateSiteMapCard(){
   const card=$('site-map-card'),s=state.sites.find(v=>v.id===state.focused);card.hidden=!s;map.classList.toggle('focused',!!s);if(!s)return;
   const situation=SITUATIONS[situationOf(s)];
-  card.innerHTML='<div class="site-map-title"><span class="site-map-dot" style="background:'+situation.color+'"></span><strong>'+s.name+'</strong><small>'+s.code+'</small></div><div class="site-map-meta">'+situation.label+' · '+s.area.toFixed(1)+' ha simulated</div><div class="site-map-coords">'+s.lat.toFixed(4)+'° N, '+s.lon.toFixed(4)+'° E · illustrative locator</div>'+'<div class="site-map-actions"><button data-boundary>Zoom to boundary</button><button data-return>All sites</button></div><button class="google-link" data-google>Google Satellite · zoom in</button>';
+  const sites=visible(),index=sites.indexOf(s);
+  const pager='<div class="map-pager"><button data-step-site="-1" '+(index<=0?'disabled':'')+'>← Previous</button><button data-step-site="1" '+(index===sites.length-1?'disabled':'')+'>Next →</button></div>';
+  card.innerHTML='<div class="site-map-title"><span class="site-map-dot" style="background:'+situation.color+'"></span><strong>'+s.name+'</strong><small>'+s.code+'</small></div><div class="site-map-meta">'+situation.label+' · '+s.area.toFixed(1)+' ha simulated</div><div class="site-map-coords">'+s.lat.toFixed(4)+'° N, '+s.lon.toFixed(4)+'° E · illustrative locator</div>'+'<div class="site-map-actions"><button data-boundary>Footprint</button><button data-return>Queue</button></div>'+pager;
 }
 function openEvidence(){const s=selected();if(!s||s.id!==1||state.month!==1)return;$('evidence-slider').value=50;$('evidence-outline').checked=true;updateEvidence();$('site-evidence').showModal();}
 function updateEvidence(){const v=Number($('evidence-slider').value);$('evidence-current').style.clipPath='inset(0 0 0 '+v+'%)';$('evidence-boundary').style.clipPath='inset(0 0 0 '+v+'%)';$('evidence-boundary').style.visibility=$('evidence-outline').checked?'visible':'hidden';$('evidence-divider').style.left=v+'%';$('evidence-divider').hidden=v===0||v===100;}
@@ -435,10 +426,18 @@ $('evidence-slider').oninput=updateEvidence;$('evidence-outline').onchange=updat
 $('evidence-before').onclick=()=>{$('evidence-slider').value=100;updateEvidence();};$('evidence-after').onclick=()=>{$('evidence-slider').value=0;updateEvidence();};
 $('close-evidence').onclick=()=>$('site-evidence').close();
 
-$('site-map-card').onclick=e=>{if(e.target.closest('[data-google]'))setGoogle(true);
+$('site-map-card').onclick=e=>{
+  const step=e.target.closest('[data-step-site]');
+  if(step){
+    const direction=Number(step.dataset.stepSite);
+    stepSite(direction);
+    const target=$('site-map-card').querySelector('[data-step-site="'+direction+'"]:enabled')||$('site-map-card').querySelector('[data-return]');
+    target?.focus({preventScroll:true});
+    return;
+  }
   if(e.target.closest('[data-boundary]')){
     geo.fitBounds(footprintCoordinates(selected()),{paddingTopLeft:[52,compactMap.matches?150:85],paddingBottomRight:[52,70],maxZoom:18,animate:false});
-  }if(e.target.closest('[data-return]'))switchPanel('queue');};
+  }if(e.target.closest('[data-return]')){switchPanel('queue');if(state.expanded)$('home').focus({preventScroll:true});}};
 $('map-credit').onclick=e=>{if(e.target.closest('#credits'))$('attribution').showModal();};
 $('close-attribution').onclick=()=>$('attribution').close();
 $('zoomin').onclick=()=>geo.zoomIn();$('zoomout').onclick=()=>geo.zoomOut();$('home').onclick=resetMap;
@@ -453,7 +452,7 @@ function syncExpand(){
 }
 function setExpanded(value){
   const overview=geo.getZoom()<12&&!state.focused;
-  for(const node of document.querySelectorAll('.topbar,.page-heading,.monitor-stats,footer'))node.inert=value;
+  for(const node of document.querySelectorAll('.topbar,footer'))node.inert=value;
   state.expanded=value;
   $('workspace').classList.toggle('expanded',value);
   document.body.classList.toggle('map-full',value);
@@ -479,6 +478,9 @@ document.addEventListener('fullscreenchange',()=>{
   else if(state.expanded&&geo.getZoom()<12&&!state.focused)resetMap();
 });
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&$('layers').open){
+    e.preventDefault();closeLayers();$('layers').querySelector('summary').focus();return;
+  }
   if(document.querySelector('dialog[open]')||e.target.matches('input,select,textarea')||e.ctrlKey||e.altKey||e.metaKey)return;
   if(!e.repeat&&((e.key==='Escape'&&state.expanded)||e.key.toLowerCase()==='f'))toggleExpanded();
 });
