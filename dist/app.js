@@ -135,30 +135,63 @@ const markerGroup=L.layerGroup().addTo(geo),polygonGroup=L.layerGroup().addTo(ge
 L.control.scale({imperial:false,position:'bottomright',maxWidth:90}).addTo(geo);
 const cities=[['DAVAO DEL NORTE',125.62,7.712,'province-label'],['Santo Tomas',125.612,7.516],['Kapalong',125.697,7.604],['Tagum City',125.817,7.439],['Asuncion',125.766,7.538],['New Corella',125.823,7.594],['Carmen',125.701,7.362],['Panabo City',125.682,7.302],['Talaingod',125.457,7.602],['San Isidro',125.725,7.756],['Davao Gulf',125.866,7.286,'water-label']];
 for(const [name,lon,lat,cls] of cities)L.marker([lat,lon],{interactive:false,keyboard:false,icon:L.divIcon({className:'geo-place '+(cls||'city-label'),html:name,iconSize:[0,0]})}).addTo(labelGroup);
-// Optional browser-restricted MapTiler key supplied by the operator, not stored in source or Git.
-// Context layer only; never used as the proposed Sentinel classifier input.
-let highKey='';try{highKey=sessionStorage.getItem('excavision.maptilerKey')||'';}catch{}
-const high=highKey?L.tileLayer('https://api.maptiler.com/maps/satellite-v4/{z}/{x}/{y}.png?key='+encodeURIComponent(highKey),{maxZoom:20,maxNativeZoom:19,noWrap:true,keepBuffer:1,referrerPolicy:'strict-origin-when-cross-origin'}):null;
-if(high){const opt=document.createElement('option');opt.value='high';opt.textContent='High-resolution context';$('basemap-mode').append(opt);$('basemap-mode').value='high';}
-let activeTiles=null,tileStatus='offline',tileFailures=0;
+// Operator-provided browser credential. No shared keys or credentials in source.
+const basemapSelect=$('basemap-mode'),setup=$('imagery-setup');
+const keyName='excavision.maptilerKey';
+let highKey='';try{highKey=sessionStorage.getItem(keyName)||'';}catch{}
+let high=null,activeTiles=null,tileStatus='offline',tileFailures=0,currentMode='online',requestId=0;
+const satelliteUrl=key=>'https://api.maptiler.com/maps/satellite-v4/256/{z}/{x}/{y}.png?key='+encodeURIComponent(key);
+function installHigh(key){
+  if(high&&geo.hasLayer(high))geo.removeLayer(high);
+  highKey=key;high=L.tileLayer(satelliteUrl(key),{tileSize:256,minZoom:9,maxZoom:19,maxNativeZoom:19,noWrap:true,keepBuffer:1,zIndex:2,referrerPolicy:'strict-origin-when-cross-origin'});
+  watchLayer(high);
+  if(!basemapSelect.querySelector('option[value=high]')){const opt=document.createElement('option');opt.value='high';opt.textContent='High-resolution context';basemapSelect.insertBefore(opt,basemapSelect.querySelector('option[value=configure]'));}
+}
 function updateImageryHint(){
-  const zoom=geo.getZoom()||0,mode=$('basemap-mode').value;
-  $('map-zoom-hint').hidden=zoom<13;
-  $('map-zoom-hint').textContent=mode==='offline'?'Offline historical mosaic · enlarged pixels':tileStatus==='loading'?'Loading satellite context · offline mosaic beneath':tileStatus==='fallback'?'Some imagery unavailable · offline mosaic beneath':mode==='high'?'High-resolution context · date and coverage vary':'Historical Sentinel-2 context · ~10 m native resolution';
-  $('map-credit').innerHTML=(mode==='high'?'© <a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">MapTiler and imagery providers</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ':'')+'<a href="https://cloudless.eox.at/" target="_blank" rel="noopener">EOX / Copernicus 2016–17</a> · <button id="credits">Credits</button>';
+  const zoom=geo.getZoom()||0,mode=currentMode;
+  $('map-zoom-hint').hidden=zoom<13&&!(mode==='high'&&tileStatus==='fallback');
+  $('map-zoom-hint').textContent=mode==='offline'?'Offline historical mosaic · enlarged pixels':tileStatus==='loading'?'Loading satellite context · offline mosaic beneath':tileStatus==='fallback'?'Some imagery unavailable · fallback context beneath':mode==='high'?'MapTiler satellite context · capture date and resolution vary':'Historical Sentinel-2 context · ~10 m native resolution';
+  $('maptiler-logo').hidden=mode!=='high';const logo=$('maptiler-logo').querySelector('img');if(mode==='high'&&!logo.getAttribute('src'))logo.src='https://api.maptiler.com/resources/logo.svg';
+  $('map-credit').innerHTML=(mode==='high'?'© <a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">MapTiler</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ':'')+'<a href="https://cloudless.eox.at/" target="_blank" rel="noopener">EOX / Copernicus 2016–17</a> · <button id="credits">Credits</button>';
 }
-function setBasemap(){
-  if(activeTiles)geo.removeLayer(activeTiles);
-  const mode=$('basemap-mode').value;activeTiles=mode==='high'&&high?high:mode==='online'?eox:null;
-  geo.setMaxZoom(mode==='high'&&high?20:17);tileFailures=0;tileStatus=activeTiles?'loading':'offline';
-  if(activeTiles)activeTiles.addTo(geo);updateImageryHint();
-}
-for(const layer of [eox,high].filter(Boolean)){
+function watchLayer(layer){
   layer.on('loading',()=>{if(activeTiles===layer){tileFailures=0;tileStatus='loading';updateImageryHint();}});
   layer.on('tileerror',()=>{if(activeTiles===layer){tileFailures++;tileStatus='fallback';updateImageryHint();}});
   layer.on('load',()=>{if(activeTiles===layer){tileStatus=tileFailures?'fallback':'loaded';updateImageryHint();}});
 }
-$('basemap-mode').onchange=setBasemap;
+watchLayer(eox);
+function setBasemap(){
+  let mode=basemapSelect.value;
+  if(mode==='configure'){basemapSelect.value=currentMode;$('imagery-result').textContent='';$('imagery-key').value='';$('imagery-forget').hidden=!highKey;$('imagery-origin').textContent=location.protocol==='file:'?'For an origin-restricted key, serve the app over localhost or use its deployed HTTPS URL.':'Allowed HTTP origin: '+location.origin;setup.showModal();return;}
+  if(activeTiles&&geo.hasLayer(activeTiles))geo.removeLayer(activeTiles);
+  if(geo.hasLayer(eox))geo.removeLayer(eox);
+  if(mode==='high'&&!high){mode='online';basemapSelect.value=mode;}
+  currentMode=mode;activeTiles=mode==='high'?high:mode==='online'?eox:null;
+  geo.setMaxZoom(mode==='high'?19:17);tileFailures=0;tileStatus=activeTiles?'loading':'offline';
+  // The packaged mosaic always remains beneath. Avoid duplicate online tile usage.
+  if(activeTiles)activeTiles.addTo(geo);updateImageryHint();
+}
+basemapSelect.onchange=setBasemap;
+if(highKey){installHigh(highKey);basemapSelect.value='high';}
+function setBusy(busy){$('imagery-connect').disabled=busy;$('imagery-key').disabled=busy;$('imagery-forget').disabled=busy;}
+function resetSetup(){requestId++;setBusy(false);$('imagery-key').value='';}
+setup.addEventListener('close',resetSetup);
+$('imagery-cancel').onclick=()=>setup.close();
+$('imagery-forget').onclick=()=>{highKey='';try{sessionStorage.removeItem(keyName);}catch{}basemapSelect.value='online';setBasemap();high=null;basemapSelect.querySelector('option[value=high]')?.remove();setup.close();};
+$('imagery-form').onsubmit=async e=>{
+  e.preventDefault();const key=$('imagery-key').value.trim();if(!key||!/^[a-zA-Z0-9_-]{8,128}$/.test(key)){$('imagery-result').textContent='Enter a valid MapTiler browser API key.';return;}
+  const id=++requestId;setBusy(true);$('imagery-result').textContent='Checking imagery access at the selected location…';
+  // One normal tile request at the candidate location; never bulk-download.
+  const site=selected()||state.sites[0],z=17;
+  const x=Math.floor((site.lon+180)/360*2**z),y=Math.floor((1-Math.asinh(Math.tan(site.lat*Math.PI/180))/Math.PI)/2*2**z);
+  const url=satelliteUrl(key).replace('{z}',z).replace('{x}',x).replace('{y}',y);
+  const ok=await new Promise(resolve=>{const img=new Image();let timer=setTimeout(()=>resolve(false),12000);img.referrerPolicy='strict-origin-when-cross-origin';img.onload=()=>{clearTimeout(timer);resolve(img.naturalWidth>0);};img.onerror=()=>{clearTimeout(timer);resolve(false);};img.src=url;});
+  if(id!==requestId||!setup.open)return;
+  setBusy(false);
+  if(!ok){$('imagery-result').textContent='Unable to load imagery. Check the key, allowed origin, plan quota, and network. Existing map preserved.';return;}
+  try{sessionStorage.setItem(keyName,key);}catch{}
+  installHigh(key);basemapSelect.value='high';setBasemap();if(state.focused!==null)focusSite(state.focused);setup.close();announce('High-resolution satellite context connected.');
+};
 function footprintCoordinates(s){
   const pts=[[-1,-.25],[-.55,-.93],[.42,-.8],[1,.07],[.61,.78],[-.32,.92]],angle=s.id*1.7;
   const unitArea=Math.abs(pts.reduce((sum,[x,y],i)=>{const [nx,ny]=pts[(i+1)%pts.length];return sum+x*ny-nx*y;},0)/2)*1.15*.68;
