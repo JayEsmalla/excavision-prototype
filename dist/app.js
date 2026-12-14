@@ -1,0 +1,163 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const icons = {
+  pin:'<path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/>',
+  calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+  chevron:'<path d="m6 9 6 6 6-6"/>',book:'<path d="M12 6C9 3 5 4 2 4v14c4-1 7 0 10 2 3-2 6-3 10-2V4c-3 0-7-1-10 2Zm0 0v14"/>',
+  overview:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  filter:'<path d="M3 6h18M6 12h12M9 18h6"/>',map:'<path d="m2 5 6-2 8 3 6-2v15l-6 2-8-3-6 2Zm6-2v15m8-12v15"/>',
+  expand:'<path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/>',collapse:'<path d="M3 9h6V3m12 6h-6V3M3 15h6v6m12-6h-6v6"/>',
+  layers:'<path d="m2 8 10-5 10 5-10 5Zm0 5 10 5 10-5M2 18l10 5 10-5"/>',focus:'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
+  polygon:'<path d="m3 9 7-6 10 4-2 12-12 1Z" stroke-dasharray="3 2"/>',panel:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M14 3v18"/>',
+  close:'<path d="m6 6 12 12M18 6 6 18"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/>',
+  inspect:'<path d="M12 3 3 19a1 1 0 0 0 1 2h16a1 1 0 0 0 1-2Zm0 6v5m0 3v.2"/>',
+  wait:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',defer:'<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+  probability:'<path d="M3 17 8 12l4 3 8-10m-6 0h6v6"/>',area:'<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><path d="m7 16 9-9m-4 0h4v4"/>',
+  signal:'<path d="M4 19v-3m5 3v-7m5 7V8m5 11V4"/>'
+};
+const icon = name => '<i data-icon="'+name+'" aria-hidden="true"><svg viewBox="0 0 24 24">'+(icons[name]||'')+'</svg></i>';
+document.querySelectorAll('i[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
+const state={month:1,capacity:5,filter:"all",selected:1,tab:"overview",expanded:false,sites:[]};
+const selected = () => state.sites.find(s=>s.id===state.selected);
+const visible = () => state.sites.filter(s=>state.filter==="all"||s.action===state.filter);
+const announce = message => {$("announce").textContent=message;};
+function refresh() {
+  state.sites=allocate(state.month,state.capacity);
+  if(state.selected!==null&&!visible().some(s=>s.id===state.selected))state.selected=visible()[0]?.id??null;
+  const counts=Object.fromEntries(Object.keys(ACTIONS).map(k=>[k,state.sites.filter(s=>s.action===k).length]));
+  const labels={inspect:"Recommended for inspection",wait:"Awaiting reassessment",defer:"Deprioritized"};
+  $("totals").innerHTML=Object.entries(counts).map(([k,n])=>'<div><b class="dot '+k+'"></b>'+labels[k]+'<strong>'+n+'</strong></div>').join('');
+  $("distribution").innerHTML=Object.entries(counts).filter(([,n])=>n).map(([k,n])=>'<span class="'+k+'" style="flex:'+n+'"></span>').join('');
+  $("slots").textContent=state.capacity;
+  $("decrease").disabled=state.capacity<=0;$("increase").disabled=state.capacity>=20;
+  $("queue-size").textContent=visible().length;
+  $("list").innerHTML=visible().map(s=>'<button class="site-row '+(state.selected===s.id?'selected':'')+'" data-site="'+s.id+'" aria-pressed="'+(state.selected===s.id)+'" aria-label="Rank '+s.rank+', '+s.name+', '+ACTIONS[s.action]+'"><span class="rank-num">'+String(s.rank).padStart(2,'0')+'</span><span><b>'+s.name+'</b><small>'+s.code+' · '+s.town+'</small></span><span class="dot '+s.action+'" title="'+ACTIONS[s.action]+'"></span></button>').join('')||'<p class="empty">No sites have this recommendation in the current cycle.</p>';
+  $("workspace").classList.toggle('no-detail',!selected());
+  $("workspace").classList.toggle('expanded',state.expanded);
+  renderDetails();renderSites();layoutMap();
+}
+function choose(id,fromMap=false){
+  state.selected=id;state.expanded=false;
+  refresh();
+  const s=selected();if(!s)return;
+  const point=project(s.lon,s.lat);const x=point.x*camera.size+camera.left,y=point.y*camera.size+camera.top;
+  if(x<65||x>$("map").clientWidth-65||y<65||y>$("map").clientHeight-45){camera.cx=point.x;camera.cy=point.y;layoutMap();}
+  if(fromMap){const row=$("list").querySelector('.selected');if(row)$("list").scrollTop+=row.getBoundingClientRect().top-$("list").getBoundingClientRect().top-45;}
+  announce(s.name+', rank '+s.rank+', '+ACTIONS[s.action]);
+}
+function changeCapacity(n){
+  state.capacity=Math.min(20,Math.max(0,state.capacity+n));refresh();
+  announce(state.capacity+' inspection slots. '+state.sites.filter(s=>s.action==='inspect').length+' sites recommended for inspection.');
+}
+function actionBox(s){
+  return '<div class="action-box '+s.action+'">'+icon(s.action)+'<div><small>Recommended action</small><strong>'+ACTIONS[s.action].toUpperCase()+'</strong></div></div>';
+}
+function overview(s){
+  const isPair=s.id===1&&state.month===1;
+  return actionBox(s)+'<div class="metrics"><div><div class="metric-title">'+icon('probability')+'Quarrying probability</div><div class="metric-value">'+s.prob+'<span>%</span></div><div class="prob-line"><b style="width:'+s.prob+'%"></b></div></div><div><div class="metric-title">'+icon('area')+'Est. footprint</div><div class="metric-value">'+s.area.toFixed(1)+' <span>ha</span></div></div></div><div class="quality-line">Observation quality<span class="quality '+s.quality.toLowerCase()+'">'+icon('signal')+s.quality+'</span></div><div class="photo-title"><h3>Imagery comparison</h3><small>Illustrative</small></div>'+
+  (isPair?'<div class="photos"><figure><img src="assets/previous.jpg" alt="Illustrative riverbend with dense tree cover"><figcaption><b>Previous</b>March 2024</figcaption></figure><figure><img src="assets/current.jpg" alt="Same simulated riverbend with cleared vegetation and exposed soil"><figcaption><b>Current</b>April 2024</figcaption></figure></div><p class="caption">Exposed soil expands along the riverbank between the two illustrative views.</p>':'<p class="caption">A paired imagery example is available for Pandapan in the April 2024 cycle.</p>');
+}
+function explanation(s){
+  const names=['Vegetation loss','Increased exposed soil','Radar surface changes','Persistent land changes','Terrain slope','Water variation'];
+  const vals=s.prob>=70?[.18,.14,.08,.11,-.04,-.06]:s.prob>=45?[.08,.07,-.06,.03,-.04,-.05]:[-.12,.04,-.06,-.10,-.03,.02];
+  const factor=s.prob/92;
+  const lines=vals.map((v,i)=>{const n=round2(v*factor),w=Math.abs(n)/.18*47;return '<div class="shap-row"><span>'+names[i]+'</span><div class="shap-bar"><b style="'+(n>=0?'left':'right')+':50%;width:'+w+'%;background:'+(n>=0?'#c45b4b':'#5182ad')+'"></b></div><span>'+(n>0?'+':'−')+Math.abs(n).toFixed(2)+'</span></div>';}).join('');
+  const description=s.prob>=70?'The model identified vegetation loss, increased exposed soil, and persistent surface changes consistent with a potential quarrying disturbance.':s.prob>=45?'Vegetation loss and exposed soil raise the illustrative score. Radar and water variation temper the evidence for a persistent disturbance.':'Limited vegetation loss and weak persistence lower the illustrative score. The surface changes provide little evidence for a quarrying disturbance.';
+  return '<h3>TreeSHAP contributions</h3><p class="tab-intro">Illustrative contributions to the underlying Random Forest score, before calibration.</p><div class="chart-key"><span><b style="background:#5182ad"></b>Decreases score</span><span><b style="background:#c45b4b"></b>Increases score</span></div>'+lines+'<p class="explanation">'+description+'</p><p class="caption">Simulated calibrated probability: <b>'+s.prob+'%</b>. The bars show changes in raw score units, independently of probability calibration.</p>';
+}
+function trace(s){
+  const reasons={allocated:'Inspect this location because inspecting now has a lower estimated decision cost than the available alternatives, and the site ranks within the available inspection capacity.',capacity:'Inspecting now has the lowest cost, but rank '+s.rank+' falls outside the '+state.capacity+' available slots. Waiting has the lowest cost among the remaining actions. Reconsider this site next cycle.',evidence:'Wait for better evidence. Limited usable satellite coverage makes reassessment the lowest-cost action, even when an inspection slot is available.',lowCost:'Deprioritize this location. The simulated probability is low, and deprioritization has a lower expected cost than either inspection or reassessment.'};
+  const why={allocated:'Allocated inspection slot',capacity:'Deferred by capacity',evidence:'Waiting for better evidence',lowCost:'Low expected inspection benefit'};
+  const rows=[['Quarrying probability',s.prob+'%'],['Observation quality',s.quality],['Cost of inspecting',s.cost.inspect.toFixed(2)],['Cost of waiting',s.cost.wait.toFixed(2)],['Cost of deprioritizing',s.cost.defer.toFixed(2)],['Available inspection capacity',state.capacity+' slots'],['Inspection priority rank','#'+s.rank+' of '+state.sites.length]];
+  return '<h3>Inspection decision</h3><p class="tab-intro">Predefined, quality-aware costs in normalized units. Lower values are preferred.</p><dl class="trace-list">'+rows.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>'+actionBox(s)+'<div class="trace-reason">'+why[s.reason]+'</div><p class="explanation">'+reasons[s.reason]+'</p>';
+}
+function renderDetails(){
+  const s=selected();if(!s)return;
+  $("site-header").innerHTML='<div class="site-id-row"><span class="site-id">SITE '+s.code+'</span><span class="rank-label">Priority <b>#'+s.rank+'</b> / 20</span></div><h2>'+s.name+'</h2><div class="site-location">'+icon('pin')+s.town+', Davao del Norte</div>';
+  document.querySelectorAll('[data-tab]').forEach(el=>{el.setAttribute('aria-selected',String(el.dataset.tab===state.tab));el.setAttribute('aria-controls','tab-body');el.tabIndex=el.dataset.tab===state.tab?0:-1;});
+  $("tab-body").setAttribute('aria-labelledby','tab-'+state.tab);
+  $("tab-body").innerHTML=({overview,ai:explanation,trace})[state.tab](s);
+}
+function setTab(tab){state.tab=tab;renderDetails();$("tab-body").scrollTop=0;}
+$('list').addEventListener('click',e=>{const item=e.target.closest('[data-site]');if(item)choose(Number(item.dataset.site));});
+$('filter').onchange=e=>{state.filter=e.target.value;refresh();$('list').scrollTop=0;};
+$('period').onchange=e=>{state.month=Number(e.target.value);refresh();announce('Showing '+MONTHS[state.month]+' illustrative data.');};
+$('decrease').onclick=()=>changeCapacity(-1);$('increase').onclick=()=>changeCapacity(1);
+$('close-site').onclick=()=>{state.selected=null;refresh();$('map').focus();};
+document.querySelector('.tabs').onclick=e=>{if(e.target.dataset.tab)setTab(e.target.dataset.tab);};
+document.querySelector('.tabs').onkeydown=e=>{if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;e.preventDefault();const tabs=['overview','ai','trace'];const index=tabs.indexOf(state.tab);const next=e.key==='Home'?0:e.key==='End'?2:(index+(e.key==='ArrowRight'?1:2))%3;setTab(tabs[next]);$('tab-'+state.tab).focus();};
+$('guide').onclick=()=>$('help').showModal();$('close-guide').onclick=()=>$('help').close();$('help').onclick=e=>{if(e.target===$('help')){const r=$('help').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('help').close();}};
+$('start-demo').onclick=()=>{Object.assign(state,{month:1,capacity:5,selected:1,filter:'all',tab:'overview',expanded:false});$('period').value='1';$('filter').value='all';$('help').close();$('list').scrollTop=0;resetMap();refresh();syncExpand();};
+// This packaged mosaic starts at XYZ tile (3473, 1957), zoom 12, and spans eleven tiles.
+const project=(lon,lat)=>({x:((lon+180)/360*4096-3473)/11,y:((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*4096-1957)/11});
+const initialCenter=project(125.712,7.519);
+const camera={cx:initialCenter.x,cy:initialCenter.y,zoom:1,size:1,left:0,top:0};
+const map=$('map');
+const cities=[['DAVAO DEL NORTE',125.62,7.712,'province-label'],['Santo Tomas',125.612,7.516],['Kapalong',125.697,7.604],['Tagum City',125.817,7.439],['Asuncion',125.766,7.538],['New Corella',125.823,7.594],['Carmen',125.701,7.362],['Panabo City',125.682,7.302],['Talaingod',125.457,7.602],['San Isidro',125.725,7.756],['Davao Gulf',125.866,7.286,'water-label']];
+function posStyle(lon,lat){const p=project(lon,lat);return 'left:'+p.x*100+'%;top:'+p.y*100+'%';}
+$('place-labels').innerHTML=cities.map(([name,lon,lat,cls])=>'<span class="'+(cls||'city-label')+'" style="'+posStyle(lon,lat)+'">'+name+'</span>').join('');
+function renderSites(){
+  const sites=visible();
+  $('markers').innerHTML=sites.map(s=>'<button class="marker '+s.action+(s.id===state.selected?' active':'')+'" data-site="'+s.id+'" style="'+posStyle(s.lon,s.lat)+'" aria-label="'+s.code+' '+s.name+', '+ACTIONS[s.action]+'" title="'+s.name+' · '+ACTIONS[s.action]+'">'+s.rank+(s.id===state.selected?'<span class="map-tag">'+s.name+' <small>'+s.code+'</small></span>':'')+'</button>').join('');
+  renderShapes(sites);
+}
+function renderShapes(sites){
+  // Symbols have a minimum screen size so the illustrative sites can be selected at province scale.
+  const pts=[[-1,-.25],[-.55,-.93],[.42,-.8],[1,.07],[.61,.78],[-.32,.92]];
+  $('polygons').innerHTML=sites.map(s=>{
+    const p=project(s.lon,s.lat),r=Math.max(.72*Math.sqrt(s.area),18500/Math.max(camera.size,400)),a=s.id*1.7;
+    const outline=pts.map(([x,y])=>{const dx=(x*1.15*Math.cos(a)-y*.68*Math.sin(a)),dy=(x*1.15*Math.sin(a)+y*.68*Math.cos(a));return (p.x*1000+r*dx)+','+(p.y*1000+r*dy);}).join(' ');
+    return '<polygon class="shape '+s.action+(s.id===state.selected?' active':'')+'" data-site="'+s.id+'" points="'+outline+'"><title>'+s.code+' · '+s.name+'</title></polygon>';
+  }).join('');
+}
+function layoutMap(){
+  const w=map.clientWidth,h=map.clientHeight;if(!w||!h)return;
+  camera.size=Math.max(w,h)*1.52*camera.zoom;
+  const halfW=w/(camera.size*2),halfH=h/(camera.size*2);
+  camera.cx=Math.min(1-halfW,Math.max(halfW,camera.cx));camera.cy=Math.min(1-halfH,Math.max(halfH,camera.cy));
+  camera.left=w/2-camera.cx*camera.size;camera.top=h/2-camera.cy*camera.size;
+  Object.assign($('world').style,{width:camera.size+'px',height:camera.size+'px',transform:'translate('+camera.left+'px,'+camera.top+'px)'});
+  const latitude=Math.atan(Math.sinh(Math.PI*(1-2*(1957+camera.cy*11)/4096)));
+  const kmPerPx=40075.017*Math.cos(latitude)*11/4096/camera.size;
+  const km=[.1,.2,.5,1,2,5,10,20,50].filter(k=>k/kmPerPx<=70).pop()||.1;
+  $('scale-text').textContent=km<1?km*1000+' m':km+' km';$('scale-line').style.width=km/kmPerPx+'px';
+  $('zoomin').disabled=camera.zoom>=12;$('zoomout').disabled=camera.zoom<=.67;renderShapes(visible());
+}
+function resetMap(){Object.assign(camera,{cx:initialCenter.x,cy:initialCenter.y,zoom:1});layoutMap();}
+function zoom(factor,x=map.clientWidth/2,y=map.clientHeight/2){
+  const scale=Math.max(.67,Math.min(12,camera.zoom*factor)),u=(x-camera.left)/camera.size,v=(y-camera.top)/camera.size;
+  const size=camera.size*scale/camera.zoom;camera.cx=u-(x-map.clientWidth/2)/size;camera.cy=v-(y-map.clientHeight/2)/size;camera.zoom=scale;layoutMap();
+}
+$('zoomin').onclick=()=>zoom(1.4);$('zoomout').onclick=()=>zoom(1/1.4);$('home').onclick=resetMap;
+$('layers').onclick=()=>{const open=$('layer-menu').hidden;$('layer-menu').hidden=!open;$('layers').setAttribute('aria-expanded',String(open));};
+$('places').onchange=e=>{$('place-labels').hidden=!e.target.checked;};$('shapes').onchange=e=>{$('polygons').style.display=e.target.checked?'':'none';};
+function toggleExpanded(){state.expanded=!state.expanded;refresh();syncExpand();}
+function syncExpand(){const btn=$('expand');btn.innerHTML=icon(state.expanded?'collapse':'expand');btn.title=state.expanded?'Restore workspace':'Expand map';btn.setAttribute('aria-label',btn.title);}
+$('expand').onclick=toggleExpanded;
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(state.expanded)toggleExpanded();$('layer-menu').hidden=true;$('layers').setAttribute('aria-expanded','false');}});
+map.addEventListener('wheel',e=>{if(e.target.closest('.map-top,.map-legend,.map-tools,.credit'))return;e.preventDefault();const r=map.getBoundingClientRect();zoom(Math.exp(-Math.sign(e.deltaY)*.16),e.clientX-r.left,e.clientY-r.top);},{passive:false});
+map.addEventListener('keydown',e=>{
+  if(e.target!==map)return;
+  const directions={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+  if(directions[e.key]){e.preventDefault();const [x,y]=directions[e.key];camera.cx+=x*55/camera.size;camera.cy+=y*55/camera.size;layoutMap();}
+  else if(e.key==='+'||e.key==='='){e.preventDefault();zoom(1.4);}else if(e.key==='-'){e.preventDefault();zoom(1/1.4);}
+});
+let drag=null,suppressClick=false;
+map.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary||e.button!==0||e.target.closest('.map-top,.map-legend,.map-tools,.credit'))return;
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,cx:camera.cx,cy:camera.cy,moved:false};suppressClick=false;
+});
+map.addEventListener('pointermove',e=>{
+  if(!drag||drag.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!drag.moved&&Math.hypot(dx,dy)<4)return;
+  if(!drag.moved){drag.moved=true;map.setPointerCapture(e.pointerId);map.classList.add('dragging');}
+  camera.cx=drag.cx-dx/camera.size;camera.cy=drag.cy-dy/camera.size;layoutMap();
+});
+function finishDrag(){if(drag){suppressClick=drag.moved;drag=null;}map.classList.remove('dragging');}
+window.addEventListener('pointerup',finishDrag);window.addEventListener('pointercancel',finishDrag);
+map.addEventListener('click',e=>{if(suppressClick){suppressClick=false;return;}const item=e.target.closest('[data-site]');if(item){choose(Number(item.dataset.site),true);syncExpand();}if(!e.target.closest('.map-top')){$('layer-menu').hidden=true;$('layers').setAttribute('aria-expanded','false');}});
+$('map-credit').innerHTML='<a href="https://cloudless.eox.at/" target="_blank" rel="noopener">Sentinel-2 cloudless</a> · <a href="https://eox.at/" target="_blank" rel="noopener">EOX</a> · <button id="credits" aria-label="Imagery attribution">Credits</button>';
+$('credits').onclick=()=>$('attribution').showModal();
+$('close-attribution').onclick=()=>$('attribution').close();
+new ResizeObserver(layoutMap).observe(map);refresh();
+
